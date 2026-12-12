@@ -14,6 +14,9 @@ using UnityEngine.Pool;
 
 namespace Touma.MeshSimplification.Ndmf.Editor
 {
+#if ENABLE_NDMF_PLATFORM
+    [RunsOnAllPlatforms]
+#endif
     class NdmfPlugin : Plugin<NdmfPlugin>
     {
         public override string DisplayName => "Mesh Simplifier";
@@ -74,7 +77,7 @@ namespace Touma.MeshSimplification.Ndmf.Editor
 
 #endif
 
-                        global::Touma.MeshSimplification.MeshSimplifier.SimplifyBatch(parameters);
+                        global::Touma.MeshSimplification.Editor.EditorMeshSimplifier.SimplifyBatch(parameters);
                         {
                             var i = 0;
 
@@ -83,7 +86,10 @@ namespace Touma.MeshSimplification.Ndmf.Editor
                                 if(meshiaMeshSimplifier.enabled && meshiaMeshSimplifier.TryGetComponent<Renderer>(out var renderer))
                                 {
                                     var (mesh, target, options, _, simplifiedMesh) = parameters[i++];
-                                    AssetDatabase.AddObjectToAsset(simplifiedMesh, context.AssetContainer);
+                                    if (context.AssetContainer != null)
+                                    {
+                                        AssetDatabase.AddObjectToAsset(simplifiedMesh, context.AssetContainer);
+                                    }
                                     RendererUtility.SetMesh(renderer, simplifiedMesh);
                                 }
                             }
@@ -101,7 +107,10 @@ namespace Touma.MeshSimplification.Ndmf.Editor
                                     if (!cascadingTarget.IsValid(meshiaCascadingMeshSimplifier) || !cascadingTarget.Enabled) continue;
                                     var renderer = cascadingTarget.GetTargetRenderer(meshiaCascadingMeshSimplifier)!;
                                     var (mesh, target, options, _, simplifiedMesh) = parameters[i++];
-                                    AssetDatabase.AddObjectToAsset(simplifiedMesh, context.AssetContainer);
+                                    if (context.AssetContainer != null)
+                                    {
+                                        AssetDatabase.AddObjectToAsset(simplifiedMesh, context.AssetContainer);
+                                    }
                                     RendererUtility.SetMesh(renderer, simplifiedMesh);
 
                                 }

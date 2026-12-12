@@ -45,7 +45,7 @@ namespace Touma.MeshSimplification.Ndmf.Editor.Preview
             Mesh simplifiedMesh = new();
             try
             {
-                await global::Touma.MeshSimplification.MeshSimplifier.SimplifyAsync(proxyMesh, target, options, preserveBorderEdgesBoneIndices, simplifiedMesh);
+                await global::Touma.MeshSimplification.Editor.EditorMeshSimplifier.SimplifyAsync(proxyMesh, target, options, preserveBorderEdgesBoneIndices, simplifiedMesh);
             }
             catch (Exception)
             {

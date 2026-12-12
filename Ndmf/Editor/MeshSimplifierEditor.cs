@@ -73,7 +73,7 @@ namespace Touma.MeshSimplification.Ndmf.Editor
                             {
                                 Mesh simplifiedMesh = new();
 
-                                global::Touma.MeshSimplification.MeshSimplifier.Simplify(targetMesh, ndmfMeshSimplifier.target, ndmfMeshSimplifier.options, simplifiedMesh);
+                                global::Touma.MeshSimplification.Editor.EditorMeshSimplifier.Simplify(targetMesh, ndmfMeshSimplifier.target, ndmfMeshSimplifier.options, simplifiedMesh);
 
                                 AssetDatabase.CreateAsset(simplifiedMesh, Path.Join("Assets/", Path.GetRelativePath(Application.dataPath, absolutePath)));
                             }
@@ -103,7 +103,7 @@ namespace Touma.MeshSimplification.Ndmf.Editor
             Mesh simplifiedMesh = new();
             try
             {
-                global::Touma.MeshSimplification.MeshSimplifier.Simplify(targetMesh, ndmfMeshSimplifier.target, ndmfMeshSimplifier.options, simplifiedMesh);
+                global::Touma.MeshSimplification.Editor.EditorMeshSimplifier.Simplify(targetMesh, ndmfMeshSimplifier.target, ndmfMeshSimplifier.options, simplifiedMesh);
                 var resultTriangleCount = CountTriangles(simplifiedMesh);
                 var resultVertexCount = simplifiedMesh.vertexCount;
                 var targetDescription = DescribeTarget(ndmfMeshSimplifier.target, sourceTriangleCount, targetMesh.vertexCount);
