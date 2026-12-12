@@ -5,6 +5,7 @@ using nadena.dev.ndmf;
 using nadena.dev.ndmf.preview;
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Pool;
@@ -48,7 +49,9 @@ namespace Touma.MeshSimplification.Ndmf.Editor
 #endif
 
                     using (ListPool<(Mesh Mesh, MeshSimplificationTarget Target, MeshSimplifierOptions Options, BitArray? preserveBorderEdgesBoneIndices, Mesh Destination)>.Get(out var parameters))
+                    using (ListPool<VertexConstraints?>.Get(out var vertexConstraints))
                     {
+                        List<Renderer>? layers = null;
                         foreach (var meshiaMeshSimplifier in meshiaMeshSimplifiers)
                         {
                             if(meshiaMeshSimplifier.enabled && meshiaMeshSimplifier.TryGetComponent<Renderer>(out var renderer))
@@ -56,6 +59,7 @@ namespace Touma.MeshSimplification.Ndmf.Editor
                                 var sourceMesh = RendererUtility.GetRequiredMesh(renderer);
                                 Mesh simplifiedMesh = new();
                                 parameters.Add((sourceMesh, meshiaMeshSimplifier.target, meshiaMeshSimplifier.options, null, simplifiedMesh));
+                                vertexConstraints.Add(null);
                             }
                         }
 #if ENABLE_MODULAR_AVATAR
@@ -72,12 +76,19 @@ namespace Touma.MeshSimplification.Ndmf.Editor
                                 var preserveBorderEdgesBoneIndices = AvatarMeshSimplifierTouma.GetPreserveBorderEdgesBoneIndices(context.AvatarRootObject, meshiaCascadingMeshSimplifier, entry);
 
                                 parameters.Add((mesh, target, entry.Options, preserveBorderEdgesBoneIndices, simplifiedMesh));
+                                VertexConstraints? constraints = null;
+                                if (meshiaCascadingMeshSimplifier.AvoidLayerClipping)
+                                {
+                                    layers ??= LayerProximityWeights.CollectLayers(context.AvatarRootObject);
+                                    constraints = LayerProximityWeights.ComputeConstraints(entry.GetTargetRenderer(meshiaCascadingMeshSimplifier)!, layers);
+                                }
+                                vertexConstraints.Add(constraints);
                             }
                         }
 
 #endif
 
-                        global::Touma.MeshSimplification.Editor.EditorMeshSimplifier.SimplifyBatch(parameters);
+                        global::Touma.MeshSimplification.Editor.EditorMeshSimplifier.SimplifyBatch(parameters, vertexConstraints);
                         {
                             var i = 0;
 

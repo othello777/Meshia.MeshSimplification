@@ -19,12 +19,12 @@ namespace Touma.MeshSimplification.Ndmf.Editor.Preview
             .Select(renderer => RenderGroup.For(renderer))
             .ToImmutableList();
         }
-        protected override (MeshSimplificationTarget, MeshSimplifierOptions, BitArray?) QueryTarget(ComputeContext context, RenderGroup group, Renderer original, Renderer proxy)
+        protected override (MeshSimplificationTarget, MeshSimplifierOptions, BitArray?, VertexConstraints?) QueryTarget(ComputeContext context, RenderGroup group, Renderer original, Renderer proxy)
         {
             var ndmfMeshSimplifier = original.GetComponent<MeshSimplifier>();
             var target = context.Observe(ndmfMeshSimplifier, ndmfMeshSimplifier => ndmfMeshSimplifier.target, (x, y) => x == y);
             var options = context.Observe(ndmfMeshSimplifier, ndmfMeshSimplifier => ndmfMeshSimplifier.options, (x, y) => x == y);
-            return (target, options, null);
+            return (target, options, null, null);
         }
     }
 }

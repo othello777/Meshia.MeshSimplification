@@ -23,6 +23,12 @@ namespace Touma.MeshSimplification.Ndmf
         public List<AvatarMeshSimplifierToumaRendererEntry> Entries = new();
         public int TargetTriangleCount = 70000;
         public bool AutoAdjustEnabled = false;
+        /// <summary>
+        /// Keeps more detail where a mesh lies within a few millimeters of another layer of the avatar
+        /// (skin under a tight top...), so simplification does not make one layer poke through the other.
+        /// </summary>
+        [Tooltip("Keeps more detail where a mesh lies within a few millimeters of another layer, so simplification does not make skin or inner clothes poke through.")]
+        public bool AvoidLayerClipping = true;
         
         public void RefreshEntries()
         {

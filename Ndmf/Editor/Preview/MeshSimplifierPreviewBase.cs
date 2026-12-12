@@ -40,12 +40,12 @@ namespace Touma.MeshSimplification.Ndmf.Editor.Preview
             var proxy = proxyPairs.First().Item2;
             var proxyMesh = RendererUtility.GetRequiredMesh(proxy);
 
-            var (target, options, preserveBorderEdgesBoneIndices) = QueryTarget(context, group, original, proxy);
+            var (target, options, preserveBorderEdgesBoneIndices, constraints) = QueryTarget(context, group, original, proxy);
 
             Mesh simplifiedMesh = new();
             try
             {
-                await global::Touma.MeshSimplification.Editor.EditorMeshSimplifier.SimplifyAsync(proxyMesh, target, options, preserveBorderEdgesBoneIndices, simplifiedMesh);
+                await global::Touma.MeshSimplification.Editor.EditorMeshSimplifier.SimplifyAsync(proxyMesh, target, options, preserveBorderEdgesBoneIndices, constraints, simplifiedMesh);
             }
             catch (Exception)
             {
@@ -58,7 +58,7 @@ namespace Touma.MeshSimplification.Ndmf.Editor.Preview
             return new NdmfMeshSimplifierPreviewNode(simplifiedMesh);
         }
 
-        protected abstract (MeshSimplificationTarget, MeshSimplifierOptions, BitArray?) QueryTarget(ComputeContext context, RenderGroup group, Renderer original, Renderer proxy);
+        protected abstract (MeshSimplificationTarget, MeshSimplifierOptions, BitArray?, VertexConstraints?) QueryTarget(ComputeContext context, RenderGroup group, Renderer original, Renderer proxy);
     }
 
     internal class NdmfMeshSimplifierPreviewNode : IRenderFilterNode

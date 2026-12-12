@@ -39,7 +39,7 @@ namespace Touma.MeshSimplification.Ndmf.Editor.Preview
             return groups.ToImmutableList();
         }
         
-        protected override (MeshSimplificationTarget, MeshSimplifierOptions, BitArray?) QueryTarget(ComputeContext context, RenderGroup group, Renderer original, Renderer proxy)
+        protected override (MeshSimplificationTarget, MeshSimplifierOptions, BitArray?, VertexConstraints?) QueryTarget(ComputeContext context, RenderGroup group, Renderer original, Renderer proxy)
         {
             var data = group.GetData<(AvatarMeshSimplifierTouma, int)>();
             var component = data.Item1;
@@ -50,7 +50,11 @@ namespace Touma.MeshSimplification.Ndmf.Editor.Preview
 
             var avatarRoot = context.GetAvatarRoot(original.gameObject);
             var preserveBorderEdgeBoneIndices = AvatarMeshSimplifierTouma.GetPreserveBorderEdgesBoneIndices(avatarRoot, component, cascadingTarget);
-            return (target, cascadingTarget.Options, preserveBorderEdgeBoneIndices);
+            var avoidLayerClipping = context.Observe(component, c => c.AvoidLayerClipping);
+            var constraints = avoidLayerClipping && avatarRoot != null
+                ? LayerProximityWeights.ComputeConstraints(original, LayerProximityWeights.CollectLayers(avatarRoot))
+                : null;
+            return (target, cascadingTarget.Options, preserveBorderEdgeBoneIndices, constraints);
         }
 
         
