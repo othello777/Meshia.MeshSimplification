@@ -1,0 +1,69 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Touma.MeshSimplification.Ndmf.Editor
+{
+    /// <summary>
+    /// Avatar Optimizer removes geometry after this tool runs (Remove Mesh In Box / By BlendShape / By Mask).
+    /// Simplifying first wastes the triangle budget on geometry that is removed later, and the final count ends up
+    /// below the target (the editor estimate no longer matches the build). Removing those triangles before simplifying,
+    /// as AAO predicts them through its public <c>MeshRemovalProvider</c> API, fixes both.
+    /// </summary>
+    internal static class AaoMeshRemoval
+    {
+        /// <summary>
+        /// Returns a copy of <paramref name="mesh"/> without the triangles AAO will remove from <paramref name="renderer"/>,
+        /// or null when AAO is not installed, removes nothing, or <paramref name="mesh"/> does not match the renderer's mesh layout.
+        /// All vertices are kept (unreferenced ones are dropped by the simplifier), so per vertex data stays aligned.
+        /// </summary>
+        public static Mesh? CreateRemainingMesh(Renderer renderer, Mesh mesh)
+        {
+#if ENABLE_AAO_MESH_REMOVAL
+            if (renderer is not SkinnedMeshRenderer skinned || skinned.sharedMesh == null || !mesh.isReadable) return null;
+            if (skinned.sharedMesh.vertexCount != mesh.vertexCount || skinned.sharedMesh.subMeshCount != mesh.subMeshCount) return null;
+            using var provider = Anatawa12.AvatarOptimizer.API.MeshRemovalProvider.GetForRenderer(skinned);
+            if (provider == null) return null;
+
+            var kept = new List<int>[mesh.subMeshCount];
+            var removed = 0;
+            Span<int> triangle = stackalloc int[3];
+            for (var subMesh = 0; subMesh < mesh.subMeshCount; subMesh++)
+            {
+                if (mesh.GetTopology(subMesh) != MeshTopology.Triangles) return null;
+                var indices = mesh.GetIndices(subMesh);
+                var list = new List<int>(indices.Length);
+                for (var i = 0; i + 2 < indices.Length; i += 3)
+                {
+                    triangle[0] = indices[i];
+                    triangle[1] = indices[i + 1];
+                    triangle[2] = indices[i + 2];
+                    if (provider.WillRemovePrimitive(MeshTopology.Triangles, subMesh, triangle))
+                    {
+                        removed++;
+                        continue;
+                    }
+                    list.Add(indices[i]);
+                    list.Add(indices[i + 1]);
+                    list.Add(indices[i + 2]);
+                }
+                kept[subMesh] = list;
+            }
+            if (removed == 0) return null;
+
+            var remaining = UnityEngine.Object.Instantiate(mesh);
+            remaining.name = mesh.name;
+            for (var subMesh = 0; subMesh < kept.Length; subMesh++)
+            {
+                // GetIndices returned absolute vertex indices (base vertex applied), so no base vertex here.
+                remaining.SetIndices(kept[subMesh], MeshTopology.Triangles, subMesh, false, 0);
+            }
+            return remaining;
+#else
+            return null;
+#endif
+        }
+    }
+}

@@ -54,11 +54,19 @@ namespace Touma.MeshSimplification.Ndmf.Editor
                     {
                         List<Renderer>? layers = null;
                         Dictionary<Renderer, Vector3[][]>? poseSamples = null;
+                        // Geometry Avatar Optimizer will remove later is removed first, so it does not use up the target.
+                        var remainingMeshes = new List<Mesh>();
+                        Mesh WithoutAaoRemovals(Renderer renderer, Mesh mesh)
+                        {
+                            if (AaoMeshRemoval.CreateRemainingMesh(renderer, mesh) is not { } remaining) return mesh;
+                            remainingMeshes.Add(remaining);
+                            return remaining;
+                        }
                         foreach (var meshiaMeshSimplifier in meshiaMeshSimplifiers)
                         {
                             if(meshiaMeshSimplifier.enabled && meshiaMeshSimplifier.TryGetComponent<Renderer>(out var renderer))
                             {
-                                var sourceMesh = RendererUtility.GetRequiredMesh(renderer);
+                                var sourceMesh = WithoutAaoRemovals(renderer, RendererUtility.GetRequiredMesh(renderer));
                                 Mesh simplifiedMesh = new();
                                 parameters.Add((sourceMesh, meshiaMeshSimplifier.target, meshiaMeshSimplifier.options, null, simplifiedMesh));
                                 vertexConstraints.Add(null);
@@ -71,7 +79,7 @@ namespace Touma.MeshSimplification.Ndmf.Editor
                             foreach (var entry in meshiaCascadingMeshSimplifier.Entries)
                             {
                                 if (!entry.IsValid(meshiaCascadingMeshSimplifier) || !entry.Enabled) continue;
-                                var mesh = RendererUtility.GetRequiredMesh(entry.GetTargetRenderer(meshiaCascadingMeshSimplifier)!);
+                                var mesh = WithoutAaoRemovals(entry.GetTargetRenderer(meshiaCascadingMeshSimplifier)!, RendererUtility.GetRequiredMesh(entry.GetTargetRenderer(meshiaCascadingMeshSimplifier)!));
                                 var target = new MeshSimplificationTarget() { Kind = MeshSimplificationTargetKind.AbsoluteTriangleCount, Value = entry.TargetTriangleCount };
                                 Mesh simplifiedMesh = new();
 
@@ -95,6 +103,10 @@ namespace Touma.MeshSimplification.Ndmf.Editor
 #endif
 
                         global::Touma.MeshSimplification.Editor.EditorMeshSimplifier.SimplifyBatch(parameters, vertexConstraints);
+                        foreach (var remaining in remainingMeshes)
+                        {
+                            UnityEngine.Object.DestroyImmediate(remaining);
+                        }
                         {
                             var i = 0;
 

@@ -42,18 +42,27 @@ namespace Touma.MeshSimplification.Ndmf.Editor.Preview
 
             var (target, options, preserveBorderEdgesBoneIndices, constraints) = QueryTarget(context, group, original, proxy);
 
+            // As in the build: geometry Avatar Optimizer removes later does not use up the target, and the counts
+            // shown in the inspector match the built avatar.
+            var remainingMesh = AaoMeshRemoval.CreateRemainingMesh(original, proxyMesh);
+            var inputMesh = remainingMesh != null ? remainingMesh : proxyMesh;
+            var inputTriangleCount = inputMesh.GetTriangleCount();
             Mesh simplifiedMesh = new();
             try
             {
-                await global::Touma.MeshSimplification.Editor.EditorMeshSimplifier.SimplifyAsync(proxyMesh, target, options, preserveBorderEdgesBoneIndices, constraints, simplifiedMesh);
+                await global::Touma.MeshSimplification.Editor.EditorMeshSimplifier.SimplifyAsync(inputMesh, target, options, preserveBorderEdgesBoneIndices, constraints, simplifiedMesh);
             }
             catch (Exception)
             {
                 UnityEngine.Object.DestroyImmediate(simplifiedMesh);
                 throw;
             }
+            finally
+            {
+                if (remainingMesh != null) UnityEngine.Object.DestroyImmediate(remainingMesh);
+            }
 
-            TriangleCountCache[original] = (proxyMesh.GetTriangleCount(), simplifiedMesh.GetTriangleCount());
+            TriangleCountCache[original] = (inputTriangleCount, simplifiedMesh.GetTriangleCount());
          
             return new NdmfMeshSimplifierPreviewNode(simplifiedMesh);
         }
