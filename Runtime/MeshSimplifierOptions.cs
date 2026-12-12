@@ -16,22 +16,37 @@ namespace Touma.MeshSimplification
             PreserveSurfaceCurvature = false,
             UseBarycentricCoordinateInterpolation = false,
             MinNormalDot = 0.2f,
-            EnableSmartLink = true,
+            // Smart Link welds nearby split vertices; measured to tear lips/mouth corners on faces, so it is off
+            // (and ignored by the editor tools). Seams are kept welded by the simplifier itself.
+            EnableSmartLink = false,
             VertexLinkDistance = 0.0001f,
             VertexLinkMinNormalDot = 0.95f,
             VertexLinkColorDistance = 0.01f,
             VertexLinkUvDistance = 0.001f,
 
-            // Appearance-preserving improvements (enabled by default; set to false to restore legacy behavior).
+            // Always on in the editor tools: merging across materials corrupts the per sub mesh vertex ranges.
             PreserveSubMeshBoundaries = true,
-            // UV seam locking is the most reduction-limiting option (it can keep the result well above the
-            // requested count), so it is opt-in. Texture mapping is still protected softly by UseAttributeAwareError.
+            // Superseded by seam welding; locking every seam wastes the budget and distorts the shape.
             PreserveUVSeams = false,
-            ConstrainOptimalPosition = true,
+            ConstrainOptimalPosition = false,
             MaxCollapseDisplacementFactor = 2f,
             UseAttributeAwareError = true,
             UvErrorWeight = 1f,
+            PreserveSmallParts = false,
         };
+
+        /// <summary>
+        /// The options as the editor tools (NDMF build, preview, bake) apply them: Smart Link and UV seam locking are
+        /// retired (measured harmful; seams are welded by the simplifier itself) and material boundaries are always kept.
+        /// </summary>
+        internal readonly MeshSimplifierOptions ForEditorTools()
+        {
+            var options = this;
+            options.EnableSmartLink = false;
+            options.PreserveUVSeams = false;
+            options.PreserveSubMeshBoundaries = true;
+            return options;
+        }
 
         /// <summary>
         /// If you want to suppress hole generation during simplification, enable this option.

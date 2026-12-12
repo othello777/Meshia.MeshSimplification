@@ -16,28 +16,31 @@ All original credit goes to Ram.Type-0. See the [original repository](https://gi
 
 ### What this fork adds
 
-The classic Quadric Error Metrics (QEM) algorithm optimizes for geometric shape only. This fork adds options that also account for **appearance** (UV/material) and for **collapse safety**. Everything is controlled by new fields on `MeshSimplifierOptions`; with all of them off, the behavior is identical to the original engine.
+The simplifier was reworked using a visual evaluation loop (rendering original vs. simplified faces, bodies and outfits, including expressions and bent poses):
 
-| Option (UI label) | Default | What it does |
+- **Double precision error metric.** Avatar meshes sit ~1 m from their origin, where the original single-precision quadric error was mostly rounding noise. This alone removed the lip spikes and eye artifacts seen on faces.
+- **Welded seams.** Vertices split by UV seams or hard normals are kept together, so seams never crack open (no more holes on bodies at low triangle counts).
+- **Real borders only.** Border protection applies to true openings (hems, cuffs, cut-outs), using boundary planes that keep their shape while still allowing simplification along them.
+- **Layer-aware clipping avoidance** (cascading component). Where a mesh lies within a few millimeters of another layer (skin under a tight top), simplification is limited to a fraction of the gap, so skin and inner clothes do not poke through.
+- **Correct blend shape normals** after merging (they used to be normalized like unit vectors).
+
+#### Options
+
+| Option | Default | Use |
 | --- | --- | --- |
-| **Preserve Texture Mapping** (`UseAttributeAwareError`) | On | Puts UV0 into the error metric itself via a 5D (position + UV) attribute quadric (Garland-Heckbert / Hoppe). The collapse solve returns the optimal merged position **and** UV, so texture mapping is far less likely to stretch. |
-| **UV Error Weight** (`UvErrorWeight`) | 1.0 | Geometry-vs-UV trade-off for the above. Higher = protect the texture harder; lower = favor geometric accuracy. |
-| **Suppress Self-Intersection** (`ConstrainOptimalPosition`) | On | Clamps the collapsed vertex to the neighborhood of its edge and rejects near-degenerate (sliver) triangles, removing the spikes that poke through other surfaces. |
-| **Max Collapse Displacement Factor** (`MaxCollapseDisplacementFactor`) | 2.0 | Strictness of the constraint above (smaller = stricter). |
-| **Preserve Material Boundaries** (`PreserveSubMeshBoundaries`) | On | Never merges vertices that belong to different sub meshes (materials), preventing material bleeding across boundaries. |
-| **Preserve UV Seams** (`PreserveUVSeams`) | **Off** | Hard-locks vertices that sit on a UV seam. Strong protection, but it is the most reduction-limiting option (it can keep the result well above the requested count), so it is opt-in. Texture mapping is already protected softly by *Preserve Texture Mapping*. |
+| **Preserve Texture Mapping** | On | Keeps textures, prints and logos from stretching (UV in the error metric). Recommended for everything. |
+| **Preserve Border Edges** | Off | Locks open edges such as hems, cuffs and cut-outs. Hands and fingers are protected by the per-bone list regardless. |
+| **Preserve Small Parts** | Off | Keeps small separate parts round: metal eyelets, rings, buttons, rivets. Turn it on for garments with small hardware; it wastes triangles on meshes whose small parts do not matter (teeth inside a face). |
+| **Avoid Clipping Between Layers** (cascading component) | On | See above. Very tight garments may keep a few more triangles than requested. |
 
-> Results are **situational**, not universally better. These options let the simplifier handle more cases; pick what fits the mesh and reduction ratio (see *Tuning* below).
-
-#### Restoring the original behavior
-
-Set the 4 options above to `false` / their legacy values. By default this fork enables *Preserve Texture Mapping*, *Suppress Self-Intersection*, and *Preserve Material Boundaries*; *Preserve UV Seams* is off by default.
+Rarely needed settings (UV error weight, normal flip threshold, surface curvature, barycentric interpolation, optimal position constraint) are under **Advanced**. *Smart Link* and *Preserve UV Seams* were retired: in tests they tore mouth corners and wasted the budget, and seams are now welded by the simplifier itself. Material boundaries are always preserved.
 
 #### Tuning guide
 
-- **Geometry-dominant meshes at heavy reduction** (e.g. a shoe from 68k → 6k tris): lower **UV Error Weight** or turn off **Preserve Texture Mapping** for the most aggressive, original-style reduction.
-- **Texture-pattern / UV-atlas meshes at moderate reduction** (e.g. striped clothing halved): keep the defaults — this is where attribute-aware error shines and avoids the stripe warping the original produces.
-- **Can't reach the target triangle count?** A preserve option is locking vertices. Check **Preserve UV Seams**, **Preserve Surface Curvature**, and **Preserve Material Boundaries**. The cascading avatar UI now shows the real achievable count (see below).
+- **Faces:** most creators leave the face unreduced. If you do reduce it, about half the triangles with the defaults keeps expressions intact.
+- **Clothing:** keep *Preserve Texture Mapping* on. Large garments usually survive 15–35% of their triangles; turn on *Preserve Small Parts* for corsets, belts with eyelets and similar hardware.
+- **Hair:** strands are thin; keep a larger share (about half) than clothing.
+- **Small accessories:** little to gain; round parts turn into polygons quickly.
 
 #### Cascading avatar UI: actual triangle count
 
@@ -105,28 +108,31 @@ MeshSimplifier.Simplify(originalMesh, target, options, simplifiedMesh);
 
 ### 這個 fork 新增了什麼
 
-原本的 QEM 演算法只最佳化幾何形狀。本 fork 加入同時考量 **外觀（UV／材質）** 與 **收縮安全性** 的選項，全部由 `MeshSimplifierOptions` 的新欄位控制；全部關閉時等同原始引擎行為。
+減面演算法是透過「視覺評估迴圈」重新調整的(把原始與減面後的臉、身體、衣服渲染出來比對,包含表情與彎曲姿勢):
 
-| 選項（UI 名稱） | 預設 | 作用 |
+- **雙精度誤差計算**:avatar 的 mesh 通常離原點約 1 公尺,原版的單精度誤差在那裡幾乎只剩捨入噪音。光是這點就消除了臉部嘴唇的尖刺與眼睛的破綻。
+- **接縫焊接**:因 UV 接縫或硬邊而分裂的頂點會一起移動,接縫不再裂開(低面數時身體不再出現破洞)。
+- **只保護真正的邊界**:邊界保護只作用在真正的開口(下襬、袖口、挖空處),並使用邊界平面約束,保持形狀的同時仍可沿邊界減面。
+- **避免層間穿模**(Cascading 元件):物件與其他層相距幾公釐內的區域,減面造成的偏移會被限制在間隙的一部分內,皮膚或內層衣物不會穿出。
+- **修正合併後的 blendshape 法線**(原本被當成單位向量正規化)。
+
+#### 選項
+
+| 選項 | 預設 | 用途 |
 | --- | --- | --- |
-| **Preserve Texture Mapping**（`UseAttributeAwareError`） | 開 | 把 UV0 納入誤差度量本身（位置+UV 的 5D 屬性二次型）。解收縮時同時得到最佳合併位置與 UV，大幅降低貼圖被拉扯。 |
-| **UV Error Weight**（`UvErrorWeight`） | 1.0 | 上者的「幾何 vs UV」權衡。越大越保貼圖，越小越保幾何。 |
-| **Suppress Self-Intersection**（`ConstrainOptimalPosition`） | 開 | 把合併點夾限在原邊附近並拒絕退化（sliver）三角面，消除戳穿其他表面的尖刺。 |
-| **Max Collapse Displacement Factor**（`MaxCollapseDisplacementFactor`） | 2.0 | 上者的嚴格度（越小越嚴）。 |
-| **Preserve Material Boundaries**（`PreserveSubMeshBoundaries`） | 開 | 禁止跨 submesh（材質）合併，避免材質邊界滲色。 |
-| **Preserve UV Seams**（`PreserveUVSeams`） | **關** | 硬鎖 UV 接縫頂點。保護力強，但最會卡住減面（可能讓結果遠高於目標），故預設關閉；貼圖已由 Preserve Texture Mapping 軟性保護。 |
+| **Preserve Texture Mapping** | 開 | 避免貼圖、印花、logo 被拉扯(把 UV 納入誤差)。建議一律開啟。 |
+| **Preserve Border Edges** | 關 | 鎖住下襬、袖口、挖空處等開放邊緣。手與手指由「依骨骼保護清單」保護,與此選項無關。 |
+| **Preserve Small Parts** | 關 | 讓金屬雞眼扣、環、鈕扣、鉚釘等小零件保持圓滑。有小金屬配件的衣服再開;小零件不重要的 mesh(例如臉裡的牙齒)會浪費面數。 |
+| **Avoid Clipping Between Layers**(Cascading 元件) | 開 | 見上方說明。非常貼身的衣物可能會比目標多留一些面數。 |
 
-> 效果**視情況而定**，並非一律更好。這些選項讓你能應付更多狀況；依網格與減面幅度挑選（見下方調參）。
-
-#### 還原原始行為
-
-把上述四個選項設為 `false`／原始值即可。本 fork 預設開啟 Preserve Texture Mapping、Suppress Self-Intersection、Preserve Material Boundaries；Preserve UV Seams 預設關閉。
+較少用到的設定(UV 誤差權重、法線翻轉門檻、表面曲率、重心座標內插、最佳位置限制)收在 **Advanced**。*Smart Link* 與 *Preserve UV Seams* 已停用:實測會撕裂嘴角、浪費面數,而接縫現在由減面器本身焊接。材質邊界一律保留。
 
 #### 調參指南
 
-- **幾何主導、重度減面**（如鞋子 68k → 6k）：調低 **UV Error Weight** 或關閉 **Preserve Texture Mapping**，取得最接近原版的積極減面。
-- **貼圖花紋／UV atlas、中度減面**（如條紋衣物減半）：維持預設——這是屬性感知誤差的甜蜜點，能避免原版會出現的條紋扭曲。
-- **降不到目標面數？** 代表某個保留選項鎖住了頂點。檢查 **Preserve UV Seams**、**Preserve Surface Curvature**、**Preserve Material Boundaries**。Cascading 介面現在會顯示實際可達面數（見下）。
+- **臉**:多數人臉部不減面。若要減,用預設值保留約一半面數,表情仍能維持。
+- **衣服**:保持 *Preserve Texture Mapping* 開啟。大件衣服通常保留 15–35% 面數仍可接受;馬甲、有雞眼扣的皮帶等有小配件的衣物請開 *Preserve Small Parts*。
+- **頭髮**:髮束很細,建議保留比衣服高的比例(約一半)。
+- **小配件**:可省的面數少,圓形零件很快就會變成多邊形。
 
 #### Cascading 介面：實際面數
 
@@ -172,28 +178,31 @@ MeshSimplifier.Simplify(originalMesh, target, options, simplifiedMesh);
 
 ### このフォークで追加された機能
 
-従来の Quadric Error Metrics (QEM) アルゴリズムは「形状」だけを最適化します。本フォークは、**見た目（UV／マテリアル）** と **マージの安全性** も考慮するオプションを追加します。すべて `MeshSimplifierOptions` の新しいフィールドで制御され、**すべて無効にすると元のエンジンと完全に同じ挙動**になります。
+簡略化アルゴリズムは、元のメッシュと簡略化後のメッシュ(顔・体・衣装、表情や関節を曲げたポーズを含む)をレンダリングして比較する評価ループで作り直しました。
 
-| オプション（UI ラベル） | 既定値 | 機能 |
+- **倍精度の誤差計算**:アバターのメッシュは原点から約1 mの位置にあり、元の単精度の誤差計算ではほぼ丸め誤差だけになっていました。これだけで顔の唇のトゲや目の破綻が解消されました。
+- **継ぎ目の溶接**:UVの継ぎ目やハードエッジで分割された頂点を一緒に動かすため、継ぎ目が割れなくなりました(低ポリでも体に穴が開きません)。
+- **本当の縁だけを保護**:縁の保護は裾・袖口・切り欠きなどの本当の開口部にのみ適用され、形を保ったまま縁に沿った簡略化もできる境界平面を使います。
+- **レイヤー間の貫通防止**(Cascadingコンポーネント):他のレイヤーから数ミリ以内の部分では、簡略化による変位を隙間の一部に制限し、肌やインナーが突き抜けないようにします。
+- **マージ後のブレンドシェイプ法線を修正**(以前は単位ベクトルのように正規化されていました)。
+
+#### オプション
+
+| オプション | 既定値 | 用途 |
 | --- | --- | --- |
-| **Preserve Texture Mapping**（`UseAttributeAwareError`） | オン | UV0 を誤差計算そのものに組み込みます（位置 + UV の5次元属性二次誤差、Garland-Heckbert / Hoppe）。マージ位置の求解が最適な位置**と** UV を同時に返すため、テクスチャの歪みが大幅に起きにくくなります。 |
-| **UV Error Weight**（`UvErrorWeight`） | 1.0 | 上記の「形状 vs UV」のバランス。大きいほどテクスチャを強く保持し、小さいほど幾何精度を優先します。 |
-| **Suppress Self-Intersection**（`ConstrainOptimalPosition`） | オン | マージ後の頂点を元の辺の近傍に制限し、ほぼ退化した（細長い）三角形を却下します。他の面を突き抜けるスパイク（自己交差）を抑えます。 |
-| **Max Collapse Displacement Factor**（`MaxCollapseDisplacementFactor`） | 2.0 | 上記の制限の厳しさ（小さいほど厳しい）。 |
-| **Preserve Material Boundaries**（`PreserveSubMeshBoundaries`） | オン | 異なるサブメッシュ（マテリアル）に属する頂点同士をマージしません。マテリアル境界のにじみを防ぎます。 |
-| **Preserve UV Seams**（`PreserveUVSeams`） | **オフ** | UV シーム上の頂点を固定します。保護力は強いものの、最も削減を妨げるオプション（結果が目標値より大幅に多く残ることがある）のため既定はオフです。テクスチャ自体は *Preserve Texture Mapping* で緩やかに保護されます。 |
+| **Preserve Texture Mapping** | オン | テクスチャ・プリント・ロゴの歪みを防ぎます(UVを誤差に含める)。常にオンを推奨。 |
+| **Preserve Border Edges** | オフ | 裾・袖口・切り欠きなどの開いた縁を固定します。手と指はこの設定に関係なくボーン別リストで保護されます。 |
+| **Preserve Small Parts** | オフ | 金属のハトメ・リング・ボタン・リベットなど小さなパーツの丸みを保ちます。小さな金具のある衣装で有効にしてください。小さなパーツが重要でないメッシュ(顔の中の歯など)では三角形を無駄にします。 |
+| **Avoid Clipping Between Layers**(Cascadingコンポーネント) | オン | 上記参照。非常にタイトな衣装では、目標より少し多く三角形が残ることがあります。 |
 
-> 効果は**状況によって異なり**、常に良くなるわけではありません。これらのオプションはより多くのケースに対応するためのものです。メッシュと削減率に合わせて選んでください（下記の「チューニング」参照）。
-
-#### 元の挙動に戻すには
-
-上記4つのオプションを `false`／従来値に設定してください。本フォークの既定では *Preserve Texture Mapping*・*Suppress Self-Intersection*・*Preserve Material Boundaries* が有効で、*Preserve UV Seams* は無効です。
+あまり使わない設定(UV誤差の重み、法線反転のしきい値、表面曲率、重心座標補間、最適位置の制限)は **Advanced** にあります。*Smart Link* と *Preserve UV Seams* は廃止しました:テストでは口角を裂き、三角形を無駄にしていました。継ぎ目は簡略化処理自体が溶接します。マテリアル境界は常に保持されます。
 
 #### チューニングガイド
 
-- **形状が支配的なメッシュを強く削減する場合**（例：靴を 68k → 6k 三角形）：**UV Error Weight** を下げるか **Preserve Texture Mapping** をオフにすると、従来どおりの積極的な削減になります。
-- **テクスチャ模様 / UV アトラスのメッシュを中程度に削減する場合**（例：ストライプの服を半分に）：既定のままにしてください。属性考慮誤差が活き、従来版で起こりがちなストライプの歪みを防ぎます。
-- **目標の三角形数まで下がらない場合**：いずれかの保持オプションが頂点をロックしています。**Preserve UV Seams**・**Preserve Surface Curvature**・**Preserve Material Boundaries** を確認してください。Cascading UI に実際に到達可能な数が表示されます（下記）。
+- **顔**:多くの人は顔を削減しません。削減する場合も、既定値で約半分を残せば表情は保たれます。
+- **衣装**:*Preserve Texture Mapping* はオンのまま。大きな衣装は 15〜35% 程度まで減らせることが多いです。コルセットやハトメ付きベルトなど金具のある衣装は *Preserve Small Parts* をオンに。
+- **髪**:毛束が細いため、衣装より多め(約半分)を残してください。
+- **小物**:削減できる量が少なく、丸いパーツはすぐ多角形になります。
 
 #### Cascading UI：実際の三角形数
 

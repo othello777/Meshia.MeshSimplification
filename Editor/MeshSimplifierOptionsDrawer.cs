@@ -21,32 +21,23 @@ namespace Touma.MeshSimplification.Editor
 
             var languagePicker = root.Q<DropdownField>("LanguagePicker");
 
-            var enableSmartLinkToggle = root.Q<Toggle>("EnableSmartLinkToggle");
-            var smartLinkOptionsGroup = root.Q<GroupBox>("SmartLinkOptionsGroup");
+            var advancedFoldout = root.Q<Foldout>("AdvancedFoldout");
 
             var constrainOptimalPositionToggle = root.Q<Toggle>("ConstrainOptimalPositionToggle");
             var constrainOptimalPositionOptionsGroup = root.Q<GroupBox>("ConstrainOptimalPositionOptionsGroup");
 
-            var useAttributeAwareErrorToggle = root.Q<Toggle>("UseAttributeAwareErrorToggle");
-            var attributeAwareErrorOptionsGroup = root.Q<GroupBox>("AttributeAwareErrorOptionsGroup");
 
             var resetOptionsButton = root.Q<Button>("ResetOptionsButton");
 
             LocalizationProvider.LocalizeBindedElements<MeshSimplifierOptions>(root);
-            smartLinkOptionsGroup.text = LocalizationProvider.Localization.Tr("Touma.MeshSimplification.MeshSimplifierOptions.SmartLinkOptions");
+            advancedFoldout.text = LocalizationProvider.Localization.Tr("Touma.MeshSimplification.MeshSimplifierOptions.Advanced");
 
             LocalizationProvider.Localization.MountLanguagePicker(languagePicker);
 
             languagePicker.RegisterValueChangedCallback(evt =>
             {
                 LocalizationProvider.LocalizeBindedElements<MeshSimplifierOptions>(root);
-                smartLinkOptionsGroup.text = LocalizationProvider.Localization.Tr("Touma.MeshSimplification.MeshSimplifierOptions.SmartLinkOptions");
-            });
-
-            enableSmartLinkToggle.RegisterValueChangedCallback(changeEvent =>
-            {
-                smartLinkOptionsGroup.style.display = changeEvent.newValue ? DisplayStyle.Flex : DisplayStyle.None;
-
+                advancedFoldout.text = LocalizationProvider.Localization.Tr("Touma.MeshSimplification.MeshSimplifierOptions.Advanced");
             });
 
             constrainOptimalPositionOptionsGroup.style.display = constrainOptimalPositionToggle.value ? DisplayStyle.Flex : DisplayStyle.None;
@@ -55,11 +46,6 @@ namespace Touma.MeshSimplification.Editor
                 constrainOptimalPositionOptionsGroup.style.display = changeEvent.newValue ? DisplayStyle.Flex : DisplayStyle.None;
             });
 
-            attributeAwareErrorOptionsGroup.style.display = useAttributeAwareErrorToggle.value ? DisplayStyle.Flex : DisplayStyle.None;
-            useAttributeAwareErrorToggle.RegisterValueChangedCallback(changeEvent =>
-            {
-                attributeAwareErrorOptionsGroup.style.display = changeEvent.newValue ? DisplayStyle.Flex : DisplayStyle.None;
-            });
 
 
             resetOptionsButton.clicked += () =>

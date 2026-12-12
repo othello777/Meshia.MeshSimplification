@@ -6,9 +6,7 @@ msgid "Touma.MeshSimplification.MeshSimplifierOptions.PreserveBorderEdges.label"
 msgstr "メッシュの端の辺を保持"
 
 msgid "Touma.MeshSimplification.MeshSimplifierOptions.PreserveBorderEdges.tooltip"
-msgstr ""
-"他の面に接していない辺(穴や切れ目の縁など)を削除しないようにします。\n"
-"軽量化後のメッシュに穴が目立つ場合、このオプションを有効にしてみてください。"
+msgstr "裾・袖口・切り欠きなどの開いた縁を固定し、縮みや穴あきを防ぎます。\nテクスチャの継ぎ目は縁ではなく、常に繋がったまま保持されます。手と指はこの設定に関係なくボーン別のリストで保護されます。"
 
 msgid "Touma.MeshSimplification.MeshSimplifierOptions.PreserveSurfaceCurvature.label"
 msgstr "なだらかな曲面を保持"
@@ -113,6 +111,15 @@ msgid "Touma.MeshSimplification.MeshSimplifierOptions.UvErrorWeight.tooltip"
 msgstr ""
 "幾何形状に対するUV保持の相対的な重要度です。\n"
 "大きい値ほどテクスチャマッピングを強く保持し、小さい値ほど幾何精度を優先します。"
+
+msgid "Touma.MeshSimplification.MeshSimplifierOptions.PreserveSmallParts.label"
+msgstr "小さなパーツを保持"
+
+msgid "Touma.MeshSimplification.MeshSimplifierOptions.PreserveSmallParts.tooltip"
+msgstr "金属のハトメ・リング・ボタン・リベットなど、小さな独立パーツの丸みを保ちます。\n小さな金具のある衣装で有効にしてください。小さなパーツが重要でないメッシュ(顔の中の歯など)では三角形を無駄にします。"
+
+msgid "Touma.MeshSimplification.MeshSimplifierOptions.Advanced"
+msgstr "詳細設定"
 
 msgid "locale:ja"
 msgstr "日本語"

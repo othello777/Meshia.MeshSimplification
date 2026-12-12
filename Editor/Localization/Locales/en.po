@@ -6,9 +6,7 @@ msgid "Touma.MeshSimplification.MeshSimplifierOptions.PreserveBorderEdges.label"
 msgstr "Preserve Border Edges"
 
 msgid "Touma.MeshSimplification.MeshSimplifierOptions.PreserveBorderEdges.tooltip"
-msgstr ""
-"Avoid removing edges that do not touch other surfaces, such as holes or cross sections.\n"
-"If you want to suppress hole generation during simplification, enable this option."
+msgstr "Locks open edges such as hems, cuffs and cut-outs so they do not shrink or get holes.\nTexture seams are not borders: they are always kept welded. Hands and fingers are protected by the per-bone list regardless of this option."
 
 msgid "Touma.MeshSimplification.MeshSimplifierOptions.PreserveSurfaceCurvature.label"
 msgstr "Preserve Surface Curvature"
@@ -118,6 +116,15 @@ msgid "Touma.MeshSimplification.MeshSimplifierOptions.UvErrorWeight.tooltip"
 msgstr ""
 "Relative importance of UV preservation versus geometric shape.\n"
 "Larger values preserve the texture mapping more aggressively; smaller values favor geometric accuracy."
+
+msgid "Touma.MeshSimplification.MeshSimplifierOptions.PreserveSmallParts.label"
+msgstr "Preserve Small Parts"
+
+msgid "Touma.MeshSimplification.MeshSimplifierOptions.PreserveSmallParts.tooltip"
+msgstr "Keeps small separate parts such as metal eyelets, rings, buttons and rivets round.\nTurn it on for garments with small hardware. On meshes whose small parts do not matter (teeth inside a face) it wastes triangles."
+
+msgid "Touma.MeshSimplification.MeshSimplifierOptions.Advanced"
+msgstr "Advanced"
 
 msgid "locale:en"
 msgstr "English"

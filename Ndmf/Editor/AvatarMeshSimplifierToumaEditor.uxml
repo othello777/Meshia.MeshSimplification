@@ -18,5 +18,6 @@
         </ui:GroupBox>
         <ui:ListView selection-type="None" name="EntriesListView" show-bound-collection-size="false" virtualization-method="DynamicHeight" binding-path="Entries" />
         <ui:Toggle label="Enable NDMF Preview" name="NdmfPreviewToggle" />
+        <ui:Toggle label="Avoid Clipping Between Layers" binding-path="AvoidLayerClipping" name="AvoidLayerClippingToggle" tooltip="Keeps more detail where a mesh lies within a few millimeters of another layer (skin under a tight top...), so simplification does not make skin or inner clothes poke through. Tight garments may keep a few more triangles than requested." />
     </ui:VisualElement>
 </ui:UXML>
