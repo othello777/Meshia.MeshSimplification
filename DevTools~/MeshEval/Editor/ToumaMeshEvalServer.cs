@@ -75,6 +75,7 @@ namespace ToumaMeshEval
         public bool clipCheck;
         public bool simplifyExtras;
         public bool layerWeights;
+        public bool poseSamples;
         public float gapRatio = 0.25f;
         public float searchDistance = 0.004f;
         public float minimumDeviation = 0.0001f;
@@ -371,12 +372,22 @@ namespace ToumaMeshEval
                     var renderer = target != null ? target.GetComponent<Renderer>() : null;
                     var mesh = renderer != null ? GetMesh(renderer) : null;
                     var source = mesh != null ? CountTriangles(mesh) : 0;
-                    var active = target != null && target.activeInHierarchy;
+                    var active = target != null && ActiveWithin(target.transform, avatar.transform);
                     var effective = entry.Enabled ? entry.TargetTriangleCount : source;
                     if (active) result.entriesTotalTarget += effective;
                     result.entries.Add($"{(target != null ? target.name : "<missing>")}\tenabled={entry.Enabled}\tactive={active}\ttarget={entry.TargetTriangleCount}\tsource={source}\tfixed={entry.Fixed}\toptions={OptionsToJson(entry.Options)}");
                 }
             }
+        }
+
+        /// <summary>Active relative to the avatar root (ignores whether the avatar itself is enabled).</summary>
+        static bool ActiveWithin(Transform t, Transform root)
+        {
+            for (var current = t; current != null && current != root; current = current.parent)
+            {
+                if (!current.gameObject.activeSelf) return false;
+            }
+            return true;
         }
 
         static void SetEntry(EvalRequest request, EvalResult result)
@@ -388,7 +399,7 @@ namespace ToumaMeshEval
                 foreach (var entry in cascading.Entries)
                 {
                     var target = entry.RendererObjectReference.Get(cascading);
-                    if (target == null || target.name != request.renderer || !target.activeInHierarchy) continue;
+                    if (target == null || target.name != request.renderer || !ActiveWithin(target.transform, avatar.transform)) continue;
                     Undo.RecordObject(cascading, "Touma Mesh Eval: set entry");
                     if (request.setTarget >= 0) entry.TargetTriangleCount = request.setTarget;
                     if (!string.IsNullOrWhiteSpace(request.setOptions)) entry.Options = ApplyOverrides(entry.Options, request.setOptions);
@@ -749,6 +760,20 @@ namespace ToumaMeshEval
             var layers = request.layerWeights ? Touma.MeshSimplification.Ndmf.Editor.LayerProximityWeights.CollectLayers(avatar) : null;
             var targetWeights = layers != null ? Touma.MeshSimplification.Ndmf.Editor.LayerProximityWeights.ComputeConstraints(renderer, layers) : null;
             if (layers != null) result.notes.Add(DescribeWeights(renderer.name, targetWeights?.MaxDeviation));
+            Dictionary<Renderer, Vector3[][]>? sampledPoses = null;
+            if (request.poseSamples)
+            {
+                var sampleTargets = new List<Renderer> { renderer };
+                foreach (var extraName in request.extraRenderers)
+                {
+                    var extraRenderer = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.name == extraName).OrderByDescending(r => r.gameObject.activeInHierarchy).FirstOrDefault();
+                    if (extraRenderer != null) sampleTargets.Add(extraRenderer);
+                }
+                sampledPoses = Touma.MeshSimplification.Ndmf.Editor.PoseSampler.Sample(avatar, sampleTargets);
+                sampledPoses.TryGetValue(renderer, out var targetPoses);
+                targetWeights = Touma.MeshSimplification.Ndmf.Editor.PoseSampler.WithPoses(targetWeights, targetPoses);
+                result.notes.Add($"pose samples: {sampledPoses.Count} renderers");
+            }
             var extraWeightsByName = new Dictionary<string, Touma.MeshSimplification.VertexConstraints?>();
             if (layers != null && request.simplifyExtras)
             {
@@ -775,6 +800,10 @@ namespace ToumaMeshEval
                     if (extraRenderer == null) throw new InvalidOperationException($"Extra renderer '{extraName}' not found.");
                     var extraMesh = extraRenderer.sharedMesh;
                     extraWeightsByName.TryGetValue(extraName, out var extraWeights);
+                    if (sampledPoses != null && sampledPoses.TryGetValue(extraRenderer, out var extraPoses))
+                    {
+                        extraWeights = Touma.MeshSimplification.Ndmf.Editor.PoseSampler.WithPoses(extraWeights, extraPoses);
+                    }
                     Mesh? simplifiedExtra = null;
                     if (request.simplifyExtras)
                     {
