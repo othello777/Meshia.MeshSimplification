@@ -21,46 +21,50 @@ namespace Touma.MeshSimplification
     struct AttributeErrorQuadric
     {
         // Symmetric position-position block (3x3).
-        float3x3 App;
+        double3x3 App;
         // Position-UV block (3x2), stored as its two columns (one per UV component).
-        float3 Apu0;
-        float3 Apu1;
+        double3 Apu0;
+        double3 Apu1;
         // Symmetric UV-UV block (2x2).
-        float2x2 Auu;
+        double2x2 Auu;
         // Linear terms.
-        float3 Bp;
-        float2 Bu;
+        double3 Bp;
+        double2 Bu;
         // Constant term.
-        float C;
+        double C;
 
-        static float3x3 Outer(float3 a, float3 b) => new(a * b.x, a * b.y, a * b.z);
-        static float2x2 Outer(float2 a, float2 b) => new(a * b.x, a * b.y);
+        static double3x3 Outer(double3 a, double3 b) => new(a * b.x, a * b.y, a * b.z);
+        static double2x2 Outer(double2 a, double2 b) => new(a * b.x, a * b.y);
 
         /// <summary>
         /// Builds the quadric of a single triangle from its three positions and (weighted) UVs.
         /// </summary>
-        public static AttributeErrorQuadric FromTriangle(float3 p1, float3 p2, float3 p3, float2 weightedUv1, float2 weightedUv2, float2 weightedUv3)
+        public static AttributeErrorQuadric FromTriangle(float3 p1f, float3 p2f, float3 p3f, float2 weightedUv1f, float2 weightedUv2f, float2 weightedUv3f)
         {
+            // Evaluated in double precision: avatar meshes sit ~1 m from their origin, so the constant term
+            // (|p|^2 minus projections) cancels catastrophically in single precision.
+            double3 p1 = p1f, p2 = p2f, p3 = p3f;
+            double2 weightedUv1 = weightedUv1f, weightedUv2 = weightedUv2f, weightedUv3 = weightedUv3f;
             // First basis vector: normalized edge v2 - v1 in 5D.
-            float3 e1p = p2 - p1;
-            float2 e1u = weightedUv2 - weightedUv1;
+            double3 e1p = p2 - p1;
+            double2 e1u = weightedUv2 - weightedUv1;
             var len1 = math.sqrt(math.dot(e1p, e1p) + math.dot(e1u, e1u));
-            var has1 = len1 > 1e-12f;
+            var has1 = len1 > 1e-12;
             if (has1)
             {
-                var inv = 1f / len1;
+                var inv = 1.0 / len1;
                 e1p *= inv;
                 e1u *= inv;
             }
             else
             {
-                e1p = float3.zero;
-                e1u = float2.zero;
+                e1p = double3.zero;
+                e1u = double2.zero;
             }
 
             // Second basis vector: (v3 - v1) orthogonalized against e1, then normalized.
-            float3 e2p = p3 - p1;
-            float2 e2u = weightedUv3 - weightedUv1;
+            double3 e2p = p3 - p1;
+            double2 e2u = weightedUv3 - weightedUv1;
             if (has1)
             {
                 var proj = math.dot(e2p, e1p) + math.dot(e2u, e1u);
@@ -68,24 +72,24 @@ namespace Touma.MeshSimplification
                 e2u -= proj * e1u;
             }
             var len2 = math.sqrt(math.dot(e2p, e2p) + math.dot(e2u, e2u));
-            var has2 = len2 > 1e-12f;
+            var has2 = len2 > 1e-12;
             if (has2)
             {
-                var inv = 1f / len2;
+                var inv = 1.0 / len2;
                 e2p *= inv;
                 e2u *= inv;
             }
             else
             {
-                e2p = float3.zero;
-                e2u = float2.zero;
+                e2p = double3.zero;
+                e2u = double2.zero;
             }
 
             // A = I - e1 e1^T - e2 e2^T (projection onto the orthogonal complement of span{e1, e2}).
-            var app = float3x3.identity;
-            float3 apu0 = float3.zero;
-            float3 apu1 = float3.zero;
-            var auu = float2x2.identity;
+            var app = double3x3.identity;
+            double3 apu0 = double3.zero;
+            double3 apu1 = double3.zero;
+            var auu = double2x2.identity;
 
             if (has1)
             {
@@ -103,8 +107,8 @@ namespace Touma.MeshSimplification
             }
 
             // b = (v1 . e1) e1 + (v1 . e2) e2 - v1
-            var a1 = has1 ? math.dot(p1, e1p) + math.dot(weightedUv1, e1u) : 0f;
-            var a2 = has2 ? math.dot(p1, e2p) + math.dot(weightedUv1, e2u) : 0f;
+            var a1 = has1 ? math.dot(p1, e1p) + math.dot(weightedUv1, e1u) : 0.0;
+            var a2 = has2 ? math.dot(p1, e2p) + math.dot(weightedUv1, e2u) : 0.0;
 
             return new AttributeErrorQuadric
             {
@@ -122,17 +126,18 @@ namespace Touma.MeshSimplification
         /// Builds a position only plane quadric (UV components are unconstrained).
         /// Used to constrain border vertices the same way the geometric quadric does.
         /// </summary>
-        public static AttributeErrorQuadric FromPositionPlane(float3 normal, float3 pointOnPlane)
+        public static AttributeErrorQuadric FromPositionPlane(float3 normalF, float3 pointOnPlaneF)
         {
+            double3 normal = normalF, pointOnPlane = pointOnPlaneF;
             var d = -math.dot(normal, pointOnPlane);
             return new AttributeErrorQuadric
             {
                 App = Outer(normal, normal),
-                Apu0 = float3.zero,
-                Apu1 = float3.zero,
-                Auu = float2x2.zero,
+                Apu0 = double3.zero,
+                Apu1 = double3.zero,
+                Auu = double2x2.zero,
                 Bp = d * normal,
-                Bu = float2.zero,
+                Bu = double2.zero,
                 C = d * d,
             };
         }
@@ -151,15 +156,17 @@ namespace Touma.MeshSimplification
         /// <summary>
         /// Evaluates the error at the given position and weighted UV.
         /// </summary>
-        public readonly float ComputeError(float3 position, float2 weightedUv)
+        public readonly float ComputeError(float3 positionF, float2 weightedUvF)
         {
+            double3 position = positionF;
+            double2 weightedUv = weightedUvF;
             var appp = math.mul(App, position);
             var apuu = Apu0 * weightedUv.x + Apu1 * weightedUv.y;
             var auuu = math.mul(Auu, weightedUv);
 
-            var quadratic = math.dot(position, appp) + 2f * math.dot(position, apuu) + math.dot(weightedUv, auuu);
-            var linear = 2f * (math.dot(Bp, position) + math.dot(Bu, weightedUv));
-            return quadratic + linear + C;
+            var quadratic = math.dot(position, appp) + 2.0 * math.dot(position, apuu) + math.dot(weightedUv, auuu);
+            var linear = 2.0 * (math.dot(Bp, position) + math.dot(Bu, weightedUv));
+            return (float)(quadratic + linear + C);
         }
 
         /// <summary>
@@ -169,8 +176,8 @@ namespace Touma.MeshSimplification
         public readonly bool TrySolveOptimal(out float3 position, out float2 weightedUv)
         {
             // Assemble the symmetric 5x5 system in row major order.
-            System.Span<float> m = stackalloc float[25];
-            System.Span<float> rhs = stackalloc float[5];
+            System.Span<double> m = stackalloc double[25];
+            System.Span<double> rhs = stackalloc double[5];
 
             // App (rows/cols 0..2)
             m[0] = App.c0.x; m[1] = App.c1.x; m[2] = App.c2.x;
@@ -196,12 +203,12 @@ namespace Touma.MeshSimplification
             // threshold is unreliable. Scale the threshold by the matrix magnitude instead, and
             // report failure so the caller falls back to the endpoint/midpoint candidates rather
             // than producing a wildly off optimum.
-            var matrixScale = 0f;
+            var matrixScale = 0.0;
             for (int i = 0; i < 25; i++)
             {
                 matrixScale = math.max(matrixScale, math.abs(m[i]));
             }
-            var singularThreshold = math.max(matrixScale * 1e-5f, 1e-12f);
+            var singularThreshold = math.max(matrixScale * 1e-7, 1e-14);
 
             // Gaussian elimination with partial pivoting.
             for (int col = 0; col < 5; col++)
@@ -242,7 +249,7 @@ namespace Touma.MeshSimplification
                 for (int r = col + 1; r < 5; r++)
                 {
                     var factor = m[r * 5 + col] / pivotValue;
-                    if (factor != 0f)
+                    if (factor != 0.0)
                     {
                         for (int c = col; c < 5; c++)
                         {
@@ -254,7 +261,7 @@ namespace Touma.MeshSimplification
             }
 
             // Back substitution.
-            System.Span<float> x = stackalloc float[5];
+            System.Span<double> x = stackalloc double[5];
             for (int r = 4; r >= 0; r--)
             {
                 var sum = rhs[r];
@@ -265,8 +272,8 @@ namespace Touma.MeshSimplification
                 x[r] = sum / m[r * 5 + r];
             }
 
-            position = new float3(x[0], x[1], x[2]);
-            weightedUv = new float2(x[3], x[4]);
+            position = new float3((float)x[0], (float)x[1], (float)x[2]);
+            weightedUv = new float2((float)x[3], (float)x[4]);
             return true;
         }
     }

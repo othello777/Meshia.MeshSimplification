@@ -6,7 +6,9 @@ namespace Touma.MeshSimplification
     {
         public ErrorQuadric(Plane plane)
         {
-            float4 normalAndDistance = plane.NormalAndDistance;
+            // Stored in double precision: avatar meshes sit ~1 m from their origin, so evaluating the expanded
+            // quadratic form in single precision cancels catastrophically and the error becomes rounding noise.
+            double4 normalAndDistance = plane.NormalAndDistance;
             m0 = normalAndDistance.x * normalAndDistance.x;
             m1 = normalAndDistance.x * normalAndDistance.y;
             m2 = normalAndDistance.x * normalAndDistance.z;
@@ -22,19 +24,19 @@ namespace Touma.MeshSimplification
             m9 = normalAndDistance.w * normalAndDistance.w;
 
         }
-        float m0;
-        float m1;
-        float m2;
-        float m3;
+        double m0;
+        double m1;
+        double m2;
+        double m3;
 
-        float m4;
-        float m5;
-        float m6;
+        double m4;
+        double m5;
+        double m6;
 
-        float m7;
-        float m8;
+        double m7;
+        double m8;
 
-        float m9;
+        double m9;
 
         public static ErrorQuadric operator +(ErrorQuadric left, ErrorQuadric right) => new()
         {
@@ -55,7 +57,7 @@ namespace Touma.MeshSimplification
         /// Determinant(0, 1, 2, 1, 4, 5, 2, 5, 7)
         /// </summary>
         /// <returns></returns>
-        public readonly float Determinant1()
+        public readonly double Determinant1()
         {
             var det =
                 m0 * m4 * m7 +
@@ -71,7 +73,7 @@ namespace Touma.MeshSimplification
         /// Determinant(1, 2, 3, 4, 5, 6, 5, 7, 8)
         /// </summary>
         /// <returns></returns>
-        public readonly float Determinant2()
+        public readonly double Determinant2()
         {
             var det =
                 m1 * m5 * m8 +
@@ -87,7 +89,7 @@ namespace Touma.MeshSimplification
         /// Determinant(0, 2, 3, 1, 5, 6, 2, 7, 8)
         /// </summary>
         /// <returns></returns>
-        public readonly float Determinant3()
+        public readonly double Determinant3()
         {
             var det =
                 m0 * m5 * m8 +
@@ -103,7 +105,7 @@ namespace Touma.MeshSimplification
         /// Determinant(0, 1, 3, 1, 4, 6, 2, 5, 8)
         /// </summary>
         /// <returns></returns>
-        public readonly float Determinant4()
+        public readonly double Determinant4()
         {
             var det =
                 m0 * m4 * m8 +
@@ -117,11 +119,11 @@ namespace Touma.MeshSimplification
 
         public readonly float ComputeError(float3 position)
         {
-            var x = position.x;
-            var y = position.y;
-            var z = position.z;
+            double x = position.x;
+            double y = position.y;
+            double z = position.z;
 
-            return m0 * x * x
+            return (float)(m0 * x * x
                 + 2 * m1 * x * y
                 + 2 * m2 * x * z
                 + 2 * m3 * x
@@ -129,7 +131,7 @@ namespace Touma.MeshSimplification
                 + 2 * m5 * y * z
                 + 2 * m6 * y
                 + m7 * z * z
-                + 2 * m8 * z + m9;
+                + 2 * m8 * z + m9);
         }
     }
 }

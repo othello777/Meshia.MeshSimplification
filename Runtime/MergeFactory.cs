@@ -109,9 +109,9 @@ namespace Touma.MeshSimplification
                 {
                     var optimalPosition = new float3
                     {
-                        x = -1 / determinant * q.Determinant2(),
-                        y = 1 / determinant * q.Determinant3(),
-                        z = -1 / determinant * q.Determinant4(),
+                        x = (float)(-1 / determinant * q.Determinant2()),
+                        y = (float)(1 / determinant * q.Determinant3()),
+                        z = (float)(-1 / determinant * q.Determinant4()),
                     };
 
                     // Anti self-intersection: the unconstrained quadric optimum can fly far away from the
