@@ -36,6 +36,8 @@ namespace ToumaMeshEval
         public bool original;
         public string options = "";
         public int targetTriangles = -1;
+        // Optional: evaluate a mesh asset produced elsewhere (e.g. a full-avatar build) instead of simplifying here.
+        public string meshAsset = "";
     }
 
     [Serializable]
@@ -72,6 +74,12 @@ namespace ToumaMeshEval
         public List<EvalBlend> blendShapes = new();
         public List<EvalMuscle> muscles = new();
         public List<string> extraRenderers = new();
+        // Optional, parallel to extraRenderers: mesh assets to render in place of each extra renderer's mesh.
+        public List<string> extraMeshAssets = new();
+        // Free-form arguments for commands registered through ToumaMeshEvalServer.Commands.
+        public string args = "";
+        // Development knobs: "Namespace.Type, Assembly:Field=value" static fields set (via reflection) before evaluating.
+        public List<string> statics = new();
         public bool clipCheck;
         public bool simplifyExtras;
         public bool layerWeights;
@@ -130,6 +138,8 @@ namespace ToumaMeshEval
     public static class ToumaMeshEvalServer
     {
         public static readonly string Root = Environment.GetEnvironmentVariable("TOUMA_MESH_EVAL_ROOT") ?? "D:/VR/MeshSimplification/_eval";
+        /// <summary>Additional request commands registered by project-local tools.</summary>
+        public static readonly Dictionary<string, Action<EvalRequest, EvalResult, string>> Commands = new();
         static double nextPoll;
         static double nextHeartbeat;
 
@@ -212,6 +222,9 @@ namespace ToumaMeshEval
                         SetEntry(request, result);
                         Entries(request, result);
                         break;
+                    case var name when Commands.TryGetValue(name, out var command):
+                        command(request, result, outDir);
+                        break;
                     default:
                         Evaluate(request, result, outDir);
                         break;
@@ -275,6 +288,13 @@ namespace ToumaMeshEval
             }
             if (renderer == null) throw new InvalidOperationException($"Renderer '{request.renderer}' not found under '{avatar.name}'.");
             return (avatar, renderer);
+        }
+
+        static Mesh LoadMeshAsset(string path)
+        {
+            var mesh = AssetDatabase.LoadAssetAtPath<Mesh>(path);
+            if (mesh == null) throw new InvalidOperationException($"Mesh asset '{path}' not found.");
+            return mesh;
         }
 
         static Mesh GetMesh(Renderer renderer)
@@ -711,8 +731,23 @@ namespace ToumaMeshEval
 
         }
 
+        static void ApplyStatics(EvalRequest request, EvalResult result)
+        {
+            foreach (var entry in request.statics)
+            {
+                var colon = entry.LastIndexOf(':');
+                var equals = entry.LastIndexOf('=');
+                var type = Type.GetType(entry.Substring(0, colon), true)!;
+                var field = type.GetField(entry.Substring(colon + 1, equals - colon - 1), System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
+                    ?? throw new InvalidOperationException($"Static field not found: {entry}");
+                field.SetValue(null, Convert.ChangeType(entry.Substring(equals + 1), field.FieldType, System.Globalization.CultureInfo.InvariantCulture));
+                result.notes.Add($"static {entry}");
+            }
+        }
+
         static void Evaluate(EvalRequest request, EvalResult result, string outDir)
         {
+            ApplyStatics(request, result);
             var (avatar, renderer) = Resolve(request);
             if (renderer is not SkinnedMeshRenderer skinned) throw new InvalidOperationException("Only SkinnedMeshRenderer is supported.");
             result.avatar = avatar.name;
@@ -794,11 +829,14 @@ namespace ToumaMeshEval
                     ApplyMuscles(avatar, request.muscles);
                 }
                 var targetSpace = Matrix4x4.TRS(renderer.transform.position, renderer.transform.rotation, Vector3.one).inverse;
-                foreach (var extraName in request.extraRenderers)
+                for (var extraIndex = 0; extraIndex < request.extraRenderers.Count; extraIndex++)
                 {
+                    var extraName = request.extraRenderers[extraIndex];
                     var extraRenderer = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.name == extraName).OrderByDescending(r => r.gameObject.activeInHierarchy).FirstOrDefault();
                     if (extraRenderer == null) throw new InvalidOperationException($"Extra renderer '{extraName}' not found.");
                     var extraMesh = extraRenderer.sharedMesh;
+                    var extraAsset = extraIndex < request.extraMeshAssets.Count ? request.extraMeshAssets[extraIndex] : "";
+                    if (!string.IsNullOrEmpty(extraAsset)) extraMesh = LoadMeshAsset(extraAsset);
                     extraWeightsByName.TryGetValue(extraName, out var extraWeights);
                     if (sampledPoses != null && sampledPoses.TryGetValue(extraRenderer, out var extraPoses))
                     {
@@ -830,7 +868,12 @@ namespace ToumaMeshEval
                     var variantResult = new EvalVariantResult { name = variant.name };
                     Mesh? simplified = null;
                     Mesh meshToBake = sourceMesh;
-                    if (!variant.original)
+                    if (!variant.original && !string.IsNullOrEmpty(variant.meshAsset))
+                    {
+                        meshToBake = LoadMeshAsset(variant.meshAsset);
+                        variantResult.options = variant.meshAsset;
+                    }
+                    else if (!variant.original)
                     {
                         var options = ApplyOverrides(baseOptions, variant.options);
                         var target = variant.targetTriangles > 0 ? variant.targetTriangles : request.targetTriangles > 0 ? request.targetTriangles : componentTarget;
