@@ -45,6 +45,7 @@ namespace Touma.MeshSimplification
             VertexBoneCount = VertexBlendIndicesBuffer.Length / VertexPositionBuffer.Length,
             PreserveBorderEdges = PreserveBorderEdges,
             PreserveUVSeams = PreserveUVSeams,
+            VertexSeamPartners = VertexSeamPartners,
         };
 
         [BurstCompile]

@@ -108,6 +108,7 @@ namespace Touma.MeshSimplification
             VertexBoneCount = VertexBlendIndicesBuffer.Length / VertexPositionBuffer.Length,
             PreserveBorderEdges = Options.PreserveBorderEdges,
             PreserveUVSeams = Options.PreserveUVSeams,
+            VertexSeamPartners = VertexSeamPartners,
         };
 
         public void Execute()
@@ -887,6 +888,7 @@ namespace Touma.MeshSimplification
         public int VertexBoneCount;
         public bool PreserveBorderEdges;
         public bool PreserveUVSeams;
+        public NativeParallelMultiHashMap<int, int> VertexSeamPartners;
         public readonly bool IsPreserved(int vertexIndex)
         {
             // UV seam vertices are duplicated at texture seams; collapsing across them smears the texture.
@@ -894,12 +896,15 @@ namespace Touma.MeshSimplification
             {
                 return true;
             }
-            if (VertexIsBorderEdgeBits.IsSet(vertexIndex))
+            var isBorder = VertexIsBorderEdgeBits.IsSet(vertexIndex);
+            if (isBorder && PreserveBorderEdges)
             {
-                if (PreserveBorderEdges)
-                {
-                    return true;
-                }
+                return true;
+            }
+            // Per bone preservation (fingers and hands by default) also covers seam vertices, as it did when seams
+            // were counted as borders: finger seams are what keeps fingers round at low triangle counts.
+            if (isBorder || (VertexSeamPartners.IsCreated && VertexSeamPartners.ContainsKey(vertexIndex)))
+            {
                 if (VertexBlendIndicesBuffer.Length > 0 && PreserveBorderEdgesBoneIndices.Length > 0)
                 {
                     var vertexBlendIndices = VertexBlendIndicesBuffer.GetSubArray(vertexIndex * VertexBoneCount, VertexBoneCount);
