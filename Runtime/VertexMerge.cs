@@ -13,12 +13,26 @@ namespace Touma.MeshSimplification
         /// </summary>
         public float2 OptimalUv;
         public float Cost;
+        /// <summary>
+        /// <see cref="VertexMergeFlags"/>.
+        /// </summary>
+        public int Flags;
 
         public int CompareTo(VertexMerge other)
         {
             return Cost.CompareTo(other.Cost);
         }
     }
+
+    static class VertexMergeFlags
+    {
+        /// <summary>
+        /// Vertex A stays where it is and keeps its attributes; vertex B moves onto it.
+        /// </summary>
+        public const int KeepA = 1;
+        /// <summary>
+        /// Vertex B is part of a seam group: every seam partner of B moves onto the partner of A it shares an edge with.
+        /// </summary>
+        public const int SeamGroup = 2;
+    }
 }
-
-

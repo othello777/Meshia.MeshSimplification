@@ -38,6 +38,19 @@ namespace Touma.MeshSimplification
 
         double m9;
 
+        public static ErrorQuadric operator *(ErrorQuadric q, double s) => new()
+        {
+            m0 = q.m0 * s,
+            m1 = q.m1 * s,
+            m2 = q.m2 * s,
+            m3 = q.m3 * s,
+            m4 = q.m4 * s,
+            m5 = q.m5 * s,
+            m6 = q.m6 * s,
+            m7 = q.m7 * s,
+            m8 = q.m8 * s,
+            m9 = q.m9 * s,
+        };
         public static ErrorQuadric operator +(ErrorQuadric left, ErrorQuadric right) => new()
         {
             m0 = left.m0 + right.m0,

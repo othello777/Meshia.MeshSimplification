@@ -10,22 +10,20 @@ namespace Touma.MeshSimplification
     {
         [ReadOnly]
         public Mesh.MeshData Mesh;
+        /// <summary>
+        /// Directed true border edges (see <see cref="CollectBorderEdgesJob"/>); seam edges are excluded.
+        /// </summary>
         [ReadOnly]
-        public NativeHashSet<int2> Edges;
+        public NativeHashSet<int2> BorderEdges;
         public NativeBitArray VertexIsBorderEdgeBits;
         public void Execute()
         {
             VertexIsBorderEdgeBits.Resize(Mesh.vertexCount);
             VertexIsBorderEdgeBits.Clear();
-            foreach (var pair in Edges)
+            foreach (var pair in BorderEdges)
             {
-                var x = pair.x;
-                var y = pair.y;
-                if (!Edges.Contains(new(y, x)))
-                {
-                    VertexIsBorderEdgeBits.Set(x, true);
-                    VertexIsBorderEdgeBits.Set(y, true);
-                }
+                VertexIsBorderEdgeBits.Set(pair.x, true);
+                VertexIsBorderEdgeBits.Set(pair.y, true);
             }
         }
     }

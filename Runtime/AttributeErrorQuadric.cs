@@ -142,6 +142,17 @@ namespace Touma.MeshSimplification
             };
         }
 
+        public static AttributeErrorQuadric operator *(AttributeErrorQuadric q, double s) => new()
+        {
+            App = q.App * s,
+            Apu0 = q.Apu0 * s,
+            Apu1 = q.Apu1 * s,
+            Auu = q.Auu * s,
+            Bp = q.Bp * s,
+            Bu = q.Bu * s,
+            C = q.C * s,
+        };
+
         public static AttributeErrorQuadric operator +(AttributeErrorQuadric left, AttributeErrorQuadric right) => new()
         {
             App = left.App + right.App,

@@ -42,6 +42,10 @@ namespace Touma.MeshSimplification
         public float MaxCollapseDisplacementFactor;
         public bool UseAttributeAwareError;
         public float UvErrorWeight;
+        [ReadOnly]
+        public NativeParallelMultiHashMap<int, int> VertexSeamPartners;
+        [ReadOnly]
+        public NativeArray<int3> Triangles;
         public void Execute(int index)
         {
             var mergeFactory = new MergeFactory
@@ -65,24 +69,11 @@ namespace Touma.MeshSimplification
                 PreserveBorderEdgesBoneIndices = PreserveBorderEdgesBoneIndices,
                 VertexBlendIndicesBuffer = VertexBlendIndicesBuffer,
                 VertexContainingSubMeshIndices = VertexContainingSubMeshIndices,
+                VertexSeamPartners = VertexSeamPartners,
+                Triangles = Triangles,
             };
             var edge = Edges[index];
-            VertexMerge merge;
-            if (mergeFactory.TryComputeMerge(edge, out var position, out var optimalUv, out var cost))
-            {
-                merge = new()
-                {
-                    VertexAIndex = edge.x,
-                    VertexBIndex = edge.y,
-                    VertexAVersion = 0,
-                    VertexBVersion = 0,
-                    Position = position,
-                    OptimalUv = optimalUv,
-                    Cost = cost,
-                };
-
-            }
-            else
+            if (!mergeFactory.TryCreateMerge(edge, 0, 0, out var merge))
             {
 
                 merge = new()

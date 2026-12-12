@@ -62,6 +62,10 @@ namespace Touma.MeshSimplification
 
         public NativeArray<float3> TriangleNormals;
         public NativeHashSet<int2> SmartLinks;
+        /// <summary>
+        /// Vertices at exactly the same position; kept welded while merging. See <see cref="CollectSeamPartnersJob"/>.
+        /// </summary>
+        public NativeParallelMultiHashMap<int, int> VertexSeamPartners;
         [ReadOnly]
 
         public Mesh.MeshData Mesh;
@@ -91,6 +95,8 @@ namespace Touma.MeshSimplification
             MaxCollapseDisplacementFactor = Options.MaxCollapseDisplacementFactor,
             UseAttributeAwareError = Options.UseAttributeAwareError,
             UvErrorWeight = Options.UvErrorWeight,
+            VertexSeamPartners = VertexSeamPartners,
+            Triangles = Triangles,
         };
 
         PreservedVertexPredicator PreservedVertexPredicator => new()
@@ -315,9 +321,28 @@ namespace Touma.MeshSimplification
                 DiscardedVertex.Set(vertex, true);
                 VertexCount--;
                 VertexVersions[vertex]++;
+                RemoveFromSeamGroup(vertex);
             }
 
         }
+        void RemoveFromSeamGroup(int vertex)
+        {
+            if (!VertexSeamPartners.IsCreated || !VertexSeamPartners.ContainsKey(vertex))
+            {
+                return;
+            }
+            using var partners = new UnsafeList<int>(4, Allocator.Temp);
+            foreach (var partner in VertexSeamPartners.GetValuesForKey(vertex))
+            {
+                partners.Add(partner);
+            }
+            foreach (var partner in partners)
+            {
+                VertexSeamPartners.Remove(partner, vertex);
+            }
+            VertexSeamPartners.Remove(vertex);
+        }
+
         readonly bool IsDiscardedTriangle(int triangleIndex) => DiscardedTriangle.IsSet(triangleIndex);
         void DiscardTriangle(int triangleIndex)
         {
@@ -329,6 +354,56 @@ namespace Touma.MeshSimplification
 
         }
         public void ApplyMerge(VertexMerge merge)
+        {
+            if ((merge.Flags & VertexMergeFlags.SeamGroup) == 0)
+            {
+                ApplySingleMerge(merge);
+                return;
+            }
+
+            // Seam group: every seam partner of B must move onto the partner of A it shares an edge with,
+            // all to A's position, or nothing moves (otherwise the seam would crack open).
+            var mergeFactory = MergeFactory;
+            using var partnerMerges = new UnsafeList<VertexMerge>(4, Allocator.Temp);
+            foreach (var partner in VertexSeamPartners.GetValuesForKey(merge.VertexBIndex))
+            {
+                if (partner == merge.VertexAIndex)
+                {
+                    continue;
+                }
+                var target = mergeFactory.FindAdjacentInGroup(partner, merge.VertexAIndex);
+                if (target < 0)
+                {
+                    return;
+                }
+                var partnerMerge = new VertexMerge
+                {
+                    VertexAIndex = target,
+                    VertexBIndex = partner,
+                    VertexAVersion = VertexVersions[target],
+                    VertexBVersion = VertexVersions[partner],
+                    Position = VertexPositionBuffer[target],
+                    OptimalUv = merge.OptimalUv,
+                    Cost = merge.Cost,
+                    Flags = VertexMergeFlags.KeepA,
+                };
+                if (WillMakeContainingTriangleFlipped(partnerMerge, partner, target) || WillMakeContainingTriangleFlipped(partnerMerge, target, partner))
+                {
+                    return;
+                }
+                partnerMerges.Add(partnerMerge);
+            }
+            ApplySingleMerge(merge);
+            foreach (var partnerMerge in partnerMerges)
+            {
+                if (!IsDiscardedVertex(partnerMerge.VertexAIndex) && !IsDiscardedVertex(partnerMerge.VertexBIndex))
+                {
+                    ApplySingleMerge(partnerMerge);
+                }
+            }
+        }
+
+        void ApplySingleMerge(VertexMerge merge)
         {
             using (ProfilerMarkers.ApplyMerge.Auto())
             {
@@ -346,9 +421,11 @@ namespace Touma.MeshSimplification
 
                 var preservedVertexPredicator = PreservedVertexPredicator;
 
-                var shouldPreserveVertexA = preservedVertexPredicator.IsPreserved(vertexA);
+                var keepA = (merge.Flags & VertexMergeFlags.KeepA) != 0;
 
-                var shouldPreserveVertexB = preservedVertexPredicator.IsPreserved(vertexB);
+                var shouldPreserveVertexA = keepA || preservedVertexPredicator.IsPreserved(vertexA);
+
+                var shouldPreserveVertexB = !keepA && preservedVertexPredicator.IsPreserved(vertexB);
 
                 if (shouldPreserveVertexB)
                 {
@@ -457,18 +534,9 @@ namespace Touma.MeshSimplification
                     {
                         foreach (var vertexAOpponentVertex in VertexMergeOpponentVertices.GetValuesForKey(vertexA))
                         {
-                            if (MergeFactory.TryComputeMerge(new(vertexA, vertexAOpponentVertex), out var position, out var optimalUv, out var cost))
+                            if (MergeFactory.TryCreateMerge(new(vertexA, vertexAOpponentVertex), VertexVersions[vertexA], VertexVersions[vertexAOpponentVertex], out var newMerge))
                             {
-                                VertexMerges.Enqueue(new VertexMerge
-                                {
-                                    VertexAIndex = vertexA,
-                                    VertexBIndex = vertexAOpponentVertex,
-                                    VertexAVersion = VertexVersions[vertexA],
-                                    VertexBVersion = VertexVersions[vertexAOpponentVertex],
-                                    Position = position,
-                                    OptimalUv = optimalUv,
-                                    Cost = cost,
-                                });
+                                VertexMerges.Enqueue(newMerge);
                             }
 
                         }
@@ -495,18 +563,9 @@ namespace Touma.MeshSimplification
                                     }
                                 }
 
-                                if (MergeFactory.TryComputeMerge(new(vertexA, vertexBOpponentVertex), out var position, out var optimalUv, out var cost))
+                                if (MergeFactory.TryCreateMerge(new(vertexA, vertexBOpponentVertex), VertexVersions[vertexA], VertexVersions[vertexBOpponentVertex], out var newMerge))
                                 {
-                                    VertexMerges.Enqueue(new VertexMerge
-                                    {
-                                        VertexAIndex = vertexA,
-                                        VertexBIndex = vertexBOpponentVertex,
-                                        VertexAVersion = VertexVersions[vertexA],
-                                        VertexBVersion = VertexVersions[vertexBOpponentVertex],
-                                        Position = position,
-                                        OptimalUv = optimalUv,
-                                        Cost = cost,
-                                    });
+                                    VertexMerges.Enqueue(newMerge);
                                     VertexMergeOpponentVertices.Add(vertexA, vertexBOpponentVertex);
                                     VertexMergeOpponentVertices.Add(vertexBOpponentVertex, vertexA);
                                 }

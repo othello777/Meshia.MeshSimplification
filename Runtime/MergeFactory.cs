@@ -30,6 +30,11 @@ namespace Touma.MeshSimplification
         public float MaxCollapseDisplacementFactor;
         public bool UseAttributeAwareError;
         public float UvErrorWeight;
+        /// <summary>
+        /// Vertices at exactly the same position (split by UV seams, hard normals...). See <see cref="CollectSeamPartnersJob"/>.
+        /// </summary>
+        public NativeParallelMultiHashMap<int, int> VertexSeamPartners;
+        public NativeArray<int3> Triangles;
 
         PreservedVertexPredicator PreservedVertexPredicator => new()
         {
@@ -47,6 +52,155 @@ namespace Touma.MeshSimplification
         {
             public static readonly ProfilerMarker TryComputeMerge = new(nameof(TryComputeMerge));
             public static readonly ProfilerMarker ComputeCurvatureError = new(nameof(ComputeCurvatureError));
+        }
+
+        /// <summary>
+        /// Computes the best merge of the given edge, keeping seam groups welded:
+        /// vertices without seam partners merge freely to the optimal position; a seam vertex only moves onto a
+        /// neighbor when every one of its seam partners can move onto a partner of that neighbor along an edge,
+        /// so both sides of the seam stay together and the surface never cracks.
+        /// </summary>
+        public bool TryCreateMerge(int2 vertices, int versionX, int versionY, out VertexMerge merge)
+        {
+            merge = default;
+            var x = vertices.x;
+            var y = vertices.y;
+            var seamX = IsSeamVertex(x);
+            var seamY = IsSeamVertex(y);
+
+            if (!seamX && !seamY)
+            {
+                if (!TryComputeMerge(vertices, out var position, out var optimalUv, out var cost))
+                {
+                    return false;
+                }
+                merge = new VertexMerge
+                {
+                    VertexAIndex = x,
+                    VertexBIndex = y,
+                    VertexAVersion = versionX,
+                    VertexBVersion = versionY,
+                    Position = position,
+                    OptimalUv = optimalUv,
+                    Cost = cost,
+                };
+                return true;
+            }
+
+            if (PreserveSubMeshBoundaries
+                && VertexContainingSubMeshIndices.Length != 0
+                && VertexContainingSubMeshIndices[x] != VertexContainingSubMeshIndices[y])
+            {
+                return false;
+            }
+
+            var preservedVertexPredicator = PreservedVertexPredicator;
+            var costXOntoY = preservedVertexPredicator.IsPreserved(x) ? float.PositiveInfinity : GroupCollapseCost(x, y);
+            var costYOntoX = preservedVertexPredicator.IsPreserved(y) ? float.PositiveInfinity : GroupCollapseCost(y, x);
+            if (float.IsPositiveInfinity(costXOntoY) && float.IsPositiveInfinity(costYOntoX))
+            {
+                return false;
+            }
+
+            int stay, move, stayVersion, moveVersion;
+            float groupCost;
+            if (costYOntoX <= costXOntoY)
+            {
+                (stay, move, stayVersion, moveVersion, groupCost) = (x, y, versionX, versionY, costYOntoX);
+            }
+            else
+            {
+                (stay, move, stayVersion, moveVersion, groupCost) = (y, x, versionY, versionX, costXOntoY);
+            }
+
+            merge = new VertexMerge
+            {
+                VertexAIndex = stay,
+                VertexBIndex = move,
+                VertexAVersion = stayVersion,
+                VertexBVersion = moveVersion,
+                Position = VertexPositionBuffer[stay],
+                OptimalUv = VertexTexCoord0Buffer.Length != 0 ? VertexTexCoord0Buffer[stay].xy : float2.zero,
+                Cost = groupCost + CurvatureError(vertices),
+                Flags = VertexMergeFlags.KeepA | (IsSeamVertex(move) ? VertexMergeFlags.SeamGroup : 0),
+            };
+            return true;
+        }
+
+        public readonly bool IsSeamVertex(int vertex) => VertexSeamPartners.IsCreated && VertexSeamPartners.ContainsKey(vertex);
+
+        /// <summary>
+        /// Finds the vertex of <paramref name="stay"/>'s seam group (including itself) that shares an edge with <paramref name="vertex"/>.
+        /// </summary>
+        public readonly int FindAdjacentInGroup(int vertex, int stay)
+        {
+            if (ShareTriangle(vertex, stay))
+            {
+                return stay;
+            }
+            if (VertexSeamPartners.IsCreated)
+            {
+                foreach (var partner in VertexSeamPartners.GetValuesForKey(stay))
+                {
+                    if (partner != vertex && ShareTriangle(vertex, partner))
+                    {
+                        return partner;
+                    }
+                }
+            }
+            return -1;
+        }
+
+        readonly bool ShareTriangle(int vertexA, int vertexB)
+        {
+            foreach (var triangleIndex in VertexContainingTriangles.GetValuesForKey(vertexA))
+            {
+                if (math.any(Triangles[triangleIndex] == vertexB))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Cost of moving <paramref name="move"/> and all its seam partners onto <paramref name="stay"/>'s position,
+        /// or infinity when a partner has no neighbor in <paramref name="stay"/>'s seam group to move onto.
+        /// </summary>
+        readonly float GroupCollapseCost(int move, int stay)
+        {
+            var cost = PairCost(move, stay);
+            if (VertexSeamPartners.IsCreated)
+            {
+                foreach (var partner in VertexSeamPartners.GetValuesForKey(move))
+                {
+                    if (partner == stay)
+                    {
+                        continue;
+                    }
+                    var target = FindAdjacentInGroup(partner, stay);
+                    if (target < 0)
+                    {
+                        return float.PositiveInfinity;
+                    }
+                    cost += PairCost(partner, target);
+                }
+            }
+            return cost;
+        }
+
+        /// <summary>
+        /// Error of collapsing <paramref name="move"/> onto <paramref name="stay"/> at <paramref name="stay"/>'s position and UV.
+        /// </summary>
+        readonly float PairCost(int move, int stay)
+        {
+            var position = VertexPositionBuffer[stay];
+            if (UseAttributeAwareError && UvErrorWeight > 0f && VertexAttributeErrorQuadrics.Length != 0)
+            {
+                var uv = VertexTexCoord0Buffer.Length != 0 ? VertexTexCoord0Buffer[stay].xy : float2.zero;
+                return (VertexAttributeErrorQuadrics[move] + VertexAttributeErrorQuadrics[stay]).ComputeError(position, uv * UvErrorWeight);
+            }
+            return (VertexErrorQuadrics[move] + VertexErrorQuadrics[stay]).ComputeError(position);
         }
 
         public bool TryComputeMerge(int2 vertices, out float3 position, out float2 optimalUv, out float cost)

@@ -41,6 +41,7 @@ namespace Touma.MeshSimplification
 
         NativeList<ErrorQuadric> VertexErrorQuadrics;
         NativeList<AttributeErrorQuadric> VertexAttributeErrorQuadrics;
+        NativeParallelMultiHashMap<int, int> VertexSeamPartners;
 
         NativeList<int> VertexVersions;
 
@@ -401,6 +402,7 @@ namespace Touma.MeshSimplification
 
             VertexErrorQuadrics = new(allocator);
             VertexAttributeErrorQuadrics = new(allocator);
+            VertexSeamPartners = new(0, allocator);
 
 
             VertexVersions = new(allocator);
@@ -519,27 +521,44 @@ namespace Touma.MeshSimplification
 
             var constructMergePairs = ScheduleConstructMergePairs(out var mergePairs, edges, SmartLinks, JobHandle.CombineDependencies(constructEdges, collectSmartLinks), Allocator);
 
-            var constructVertexIsBorderEdgeBits = ScheduleInitializeVertexIsBorderEdgeBits(meshData, edges, dependency, constructEdges);
+            var collectSeamPartners = new CollectSeamPartnersJob
+            {
+                VertexPositionBuffer = VertexPositionBuffer.AsDeferredJobArray(),
+                VertexIsDiscardedBits = VertexIsDiscardedBits,
+                VertexSeamPartners = VertexSeamPartners,
+            }.Schedule(JobHandle.CombineDependencies(constructVertexPositionBuffer, constructVertexIsDiscardedBits));
+
+            NativeHashSet<int2> borderEdges = new(0, Allocator);
+            var collectBorderEdges = new CollectBorderEdgesJob
+            {
+                Edges = edges,
+                VertexSeamPartners = VertexSeamPartners,
+                BorderEdges = borderEdges,
+            }.Schedule(JobHandle.CombineDependencies(constructEdges, collectSeamPartners));
+
+            var constructVertexIsBorderEdgeBits = ScheduleInitializeVertexIsBorderEdgeBits(meshData, borderEdges, dependency, collectBorderEdges);
             NativeList<ErrorQuadric> triangleErrorQuadrics = new(Allocator);
             var constructTriangleNormalsAndErrorQuadrics = ScheduleInitializeTriangleNormalsAndTriangleErrorQuadrics(meshData, triangleErrorQuadrics, dependency, constructVertexPositionBuffer, constructTriangles);
 
-            var constructVertexErrorQuadrics = ScheduleInitializeVertexErrorQuadrics(meshData, edges, triangleErrorQuadrics, dependency, constructVertexPositionBuffer, constructTriangles, constructVertexContainingTrianglesAndTriangleDiscardedBits, constructEdges, constructTriangleNormalsAndErrorQuadrics);
+            var constructVertexErrorQuadrics = ScheduleInitializeVertexErrorQuadrics(meshData, borderEdges, triangleErrorQuadrics, dependency, constructVertexPositionBuffer, constructTriangles, constructVertexContainingTrianglesAndTriangleDiscardedBits, collectBorderEdges, constructTriangleNormalsAndErrorQuadrics);
 
             var constructVertexAttributeErrorQuadrics = options.UseAttributeAwareError
-                ? ScheduleInitializeVertexAttributeErrorQuadrics(meshData, edges, options, dependency, constructVertexPositionBuffer, constructVertexTexcoord0Buffer, constructTriangles, constructVertexContainingTrianglesAndTriangleDiscardedBits, constructEdges)
+                ? ScheduleInitializeVertexAttributeErrorQuadrics(meshData, borderEdges, options, dependency, constructVertexPositionBuffer, constructVertexTexcoord0Buffer, constructTriangles, constructVertexContainingTrianglesAndTriangleDiscardedBits, collectBorderEdges)
                 : new JobHandle();
 
-            edges.Dispose(stackalloc[] { constructMergePairs, constructVertexIsBorderEdgeBits, constructVertexErrorQuadrics, constructVertexAttributeErrorQuadrics }.CombineDependencies());
+            edges.Dispose(stackalloc[] { constructMergePairs, constructVertexIsBorderEdgeBits, constructVertexErrorQuadrics, constructVertexAttributeErrorQuadrics, collectBorderEdges }.CombineDependencies());
+            borderEdges.Dispose(stackalloc[] { constructVertexIsBorderEdgeBits, constructVertexErrorQuadrics, constructVertexAttributeErrorQuadrics }.CombineDependencies());
 
             triangleErrorQuadrics.Dispose(constructVertexErrorQuadrics);
 
-            var constructVertexMerges = ScheduleInitializeVertexMerges(mergePairs, preserveBorderEdgesBoneIndices, constructVertexPositionBuffer, constructVertexBlendIndicesBuffer, constructVertexErrorQuadrics, constructTriangleNormalsAndErrorQuadrics, constructVertexContainingTrianglesAndTriangleDiscardedBits, constructVertexIsBorderEdgeBits, constructMergePairs, collectVertexContainingSubMeshIndices, markUVSeamVertices, constructVertexAttributeErrorQuadrics, constructVertexTexcoord0Buffer);
+            var constructVertexMerges = ScheduleInitializeVertexMerges(mergePairs, preserveBorderEdgesBoneIndices, constructVertexPositionBuffer, constructVertexBlendIndicesBuffer, constructVertexErrorQuadrics, constructTriangleNormalsAndErrorQuadrics, constructVertexContainingTrianglesAndTriangleDiscardedBits, constructVertexIsBorderEdgeBits, constructMergePairs, collectVertexContainingSubMeshIndices, markUVSeamVertices, constructVertexAttributeErrorQuadrics, constructVertexTexcoord0Buffer, collectSeamPartners);
 
             mergePairs.Dispose(constructVertexMerges);
 
             return stackalloc[]
             {
                 dependency,
+                collectSeamPartners,
 
                 constructVertexPositionBuffer,
 
@@ -650,6 +669,7 @@ namespace Touma.MeshSimplification
                 VertexMerges = VertexMerges,
                 PreserveBorderEdgesBoneIndices = preserveBorderEdgesBoneIndices,
                 SmartLinks = SmartLinks,
+                VertexSeamPartners = VertexSeamPartners,
             }.Schedule(dependency);
         }
 
@@ -725,6 +745,7 @@ namespace Touma.MeshSimplification
 
                 VertexErrorQuadrics.Dispose(inputDeps),
                 VertexAttributeErrorQuadrics.Dispose(inputDeps),
+                VertexSeamPartners.Dispose(inputDeps),
                 VertexVersions.Dispose(inputDeps),
                 Triangles.Dispose(inputDeps),
                 TriangleNormals.Dispose(inputDeps),
@@ -765,6 +786,7 @@ namespace Touma.MeshSimplification
 
             VertexErrorQuadrics.Dispose();
             VertexAttributeErrorQuadrics.Dispose();
+            VertexSeamPartners.Dispose();
             VertexVersions.Dispose();
             Triangles.Dispose();
             TriangleNormals.Dispose();
@@ -967,7 +989,7 @@ namespace Touma.MeshSimplification
             return new MarkBorderEdgeVerticesJob
             {
                 Mesh = mesh,
-                Edges = edges,
+                BorderEdges = edges,
                 VertexIsBorderEdgeBits = VertexIsBorderEdgeBits,
             }.Schedule(JobHandle.CombineDependencies(meshDependency, edgesDependency));
         }
@@ -1065,7 +1087,7 @@ namespace Touma.MeshSimplification
                 VertexPositionBuffer = VertexPositionBuffer.AsDeferredJobArray(),
                 Triangles = Triangles.AsDeferredJobArray(),
                 VertexContainingTriangles = VertexContainingTriangles,
-                Edges = edges,
+                BorderEdges = edges,
                 TriangleErrorQuadrics = triangleErrorQuadrics.AsDeferredJobArray(),
                 VertexErrorQuadrics = VertexErrorQuadrics.AsDeferredJobArray(),
             }.Schedule(VertexErrorQuadrics, JobsUtility.CacheLineSize,
@@ -1132,7 +1154,7 @@ namespace Touma.MeshSimplification
                 VertexPositionBuffer = VertexPositionBuffer.AsDeferredJobArray(),
                 Triangles = Triangles.AsDeferredJobArray(),
                 VertexContainingTriangles = VertexContainingTriangles,
-                Edges = edges,
+                BorderEdges = edges,
                 TriangleAttributeErrorQuadrics = triangleAttributeErrorQuadrics.AsDeferredJobArray(),
                 VertexAttributeErrorQuadrics = VertexAttributeErrorQuadrics.AsDeferredJobArray(),
             }.Schedule(
@@ -1165,7 +1187,8 @@ namespace Touma.MeshSimplification
             JobHandle vertexContainingSubMeshIndicesDependency,
             JobHandle vertexIsUVSeamBitsDependency,
             JobHandle vertexAttributeErrorQuadricsDependency,
-            JobHandle vertexTexCoord0BufferDependency)
+            JobHandle vertexTexCoord0BufferDependency,
+            JobHandle seamPartnersDependency)
         {
             NativeList<VertexMerge> unorderedDirtyVertexMerges = new(Allocator);
             var initializeVertexMergesJob = new InitializeUnorderedDirtyVertexMergesJob
@@ -1195,6 +1218,8 @@ namespace Touma.MeshSimplification
                 MaxCollapseDisplacementFactor = Options.MaxCollapseDisplacementFactor,
                 UseAttributeAwareError = Options.UseAttributeAwareError,
                 UvErrorWeight = Options.UvErrorWeight,
+                VertexSeamPartners = VertexSeamPartners,
+                Triangles = Triangles.AsDeferredJobArray(),
                 VertexBlendIndicesBuffer = VertexBlendIndicesBuffer.AsDeferredJobArray(),
                 VertexContainingSubMeshIndices = VertexContainingSubMeshIndices.AsDeferredJobArray(),
                 PreserveBorderEdgesBoneIndices = preserveBorderEdgesBoneIndices,
@@ -1212,6 +1237,7 @@ namespace Touma.MeshSimplification
                 vertexIsUVSeamBitsDependency,
                 vertexAttributeErrorQuadricsDependency,
                 vertexTexCoord0BufferDependency,
+                seamPartnersDependency,
                 initializeVertexMergesJob,
             }.CombineDependencies());
             var collectVertexMergeOpponentsJob = new CollectVertexMergeOpponmentsJob

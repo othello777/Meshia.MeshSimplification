@@ -20,8 +20,12 @@ namespace Touma.MeshSimplification
         public NativeArray<int3> Triangles;
         [ReadOnly]
         public NativeParallelMultiHashMap<int, int> VertexContainingTriangles;
+        /// <summary>
+        /// Directed true border edges (see <see cref="CollectBorderEdgesJob"/>). Seam edges are not borders: the
+        /// surface continues on the other side of the split and seam vertices are kept welded instead.
+        /// </summary>
         [ReadOnly]
-        public NativeHashSet<int2> Edges;
+        public NativeHashSet<int2> BorderEdges;
         [ReadOnly]
         public NativeArray<AttributeErrorQuadric> TriangleAttributeErrorQuadrics;
         [WriteOnly]
@@ -53,15 +57,30 @@ namespace Touma.MeshSimplification
                     throw new Exception();
                 }
 
-                if (!Edges.Contains(belongingEdges.c0.yx) || !Edges.Contains(belongingEdges.c1.yx))
+                vertexErrorQuadric += TriangleAttributeErrorQuadrics[triangleIndex];
+
+                if (BorderEdges.Contains(belongingEdges.c0) || BorderEdges.Contains(belongingEdges.c1))
                 {
-                    vertexErrorQuadric += AttributeErrorQuadric.FromPositionPlane(math.right(), vertexPosition);
-                    vertexErrorQuadric += AttributeErrorQuadric.FromPositionPlane(math.up(), vertexPosition);
-                    vertexErrorQuadric += AttributeErrorQuadric.FromPositionPlane(math.forward(), vertexPosition);
-                }
-                else
-                {
-                    vertexErrorQuadric += TriangleAttributeErrorQuadrics[triangleIndex];
+                    var p0 = VertexPositionBuffer[triangle.x];
+                    var p1 = VertexPositionBuffer[triangle.y];
+                    var p2 = VertexPositionBuffer[triangle.z];
+                    var faceNormal = math.normalizesafe(math.cross(p1 - p0, p2 - p0));
+                    for (int i = 0; i < 2; i++)
+                    {
+                        var edge = belongingEdges[i];
+                        if (!BorderEdges.Contains(edge))
+                        {
+                            continue;
+                        }
+                        var edgeStart = VertexPositionBuffer[edge.x];
+                        var edgeEnd = VertexPositionBuffer[edge.y];
+                        var boundaryNormal = math.normalizesafe(math.cross(edgeEnd - edgeStart, faceNormal));
+                        if (math.all(boundaryNormal == float3.zero))
+                        {
+                            continue;
+                        }
+                        vertexErrorQuadric += AttributeErrorQuadric.FromPositionPlane(boundaryNormal, edgeStart) * BorderConstraint.Weight;
+                    }
                 }
             }
             VertexAttributeErrorQuadrics[vertexIndex] = vertexErrorQuadric;
