@@ -101,7 +101,7 @@ namespace Touma.MeshSimplification
                 }
             }
 
-            var load = meshSimplifier.ScheduleLoadMeshData(originalMeshData, options);
+            var load = meshSimplifier.ScheduleLoadMeshData(originalMeshData, options, nativePreserveBorderEdgesBoneIndices);
 
             var simplifiedMeshDataArray = Mesh.AllocateWritableMeshData(1);
             NativeList<BlendShapeData> simplifiedBlendShapes = new(allocator);
@@ -169,7 +169,7 @@ namespace Touma.MeshSimplification
                             nativePreserveBorderEdgesBoneIndices.Set(boneIndex, preserveBorderEdgesBoneIndices[boneIndex]);
                         }
                     }
-                    var load = meshSimplifier.ScheduleLoadMeshData(originalMeshData, options);
+                    var load = meshSimplifier.ScheduleLoadMeshData(originalMeshData, options, nativePreserveBorderEdgesBoneIndices);
                     NativeList<BlendShapeData> simplifiedBlendShapes = new(allocator);
                     simplifiedBlendShapesList[i] = simplifiedBlendShapes;
 
