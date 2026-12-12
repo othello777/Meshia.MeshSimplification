@@ -422,7 +422,7 @@ namespace ToumaMeshEval
             public float height;
         }
 
-        static Framing ComputeFraming(GameObject avatar, SkinnedMeshRenderer source, Mesh bakedOriginal, Transform bakeTransform, bool headOnly)
+        static Framing ComputeFraming(GameObject avatar, SkinnedMeshRenderer source, Mesh bakedOriginal, Transform bakeTransform, string framingMode)
         {
             var inverseRotation = Quaternion.Inverse(bakeTransform.rotation);
             var framing = new Framing
@@ -435,7 +435,9 @@ namespace ToumaMeshEval
             var mask = new bool[vertices.Length];
             var mesh = source.sharedMesh;
             var animator = avatar.GetComponent<Animator>();
-            var head = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.Head) : null;
+            var headOnly = framingMode != "mesh";
+            var focusBone = framingMode.StartsWith("bone:") ? (HumanBodyBones)Enum.Parse(typeof(HumanBodyBones), framingMode.Substring(5)) : HumanBodyBones.Head;
+            var head = animator != null && animator.isHuman ? animator.GetBoneTransform(focusBone) : null;
             var any = false;
             if (headOnly && head != null && mesh.isReadable)
             {
@@ -739,7 +741,7 @@ namespace ToumaMeshEval
                     result.variants.Add(variantResult);
                 }
 
-                var framing = ComputeFraming(avatar, skinned, meshes[0].baked, renderer.transform, request.framing != "mesh");
+                var framing = ComputeFraming(avatar, skinned, meshes[0].baked, renderer.transform, request.framing);
 
                 foreach (var view in request.views)
                 {
