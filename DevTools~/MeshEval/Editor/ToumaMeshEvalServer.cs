@@ -46,6 +46,13 @@ namespace ToumaMeshEval
     }
 
     [Serializable]
+    public class EvalMuscle
+    {
+        public string name = "";
+        public float value;
+    }
+
+    [Serializable]
     public class EvalRequest
     {
         public string id = "";
@@ -55,9 +62,16 @@ namespace ToumaMeshEval
         public int targetTriangles;
         public int size = 512;
         public bool wireframe = true;
+        public string framing = "head";
+        // setEntry
+        public int setTarget = -1;
+        public string setOptions = "";
+        public int setEnabled = -1;
         public List<EvalVariant> variants = new();
         public List<EvalView> views = new();
         public List<EvalBlend> blendShapes = new();
+        public List<EvalMuscle> muscles = new();
+        public List<string> extraRenderers = new();
     }
 
     [Serializable]
@@ -96,6 +110,8 @@ namespace ToumaMeshEval
         public int componentTargetTriangles;
         public List<string> blendShapeNames = new();
         public List<string> renderers = new();
+        public List<string> entries = new();
+        public int entriesTotalTarget;
         public List<string> images = new();
         public List<EvalVariantResult> variants = new();
     }
@@ -179,6 +195,13 @@ namespace ToumaMeshEval
                     case "info":
                         Info(request, result);
                         break;
+                    case "entries":
+                        Entries(request, result);
+                        break;
+                    case "setEntry":
+                        SetEntry(request, result);
+                        Entries(request, result);
+                        break;
                     default:
                         Evaluate(request, result, outDir);
                         break;
@@ -234,7 +257,7 @@ namespace ToumaMeshEval
             Renderer? renderer = null;
             if (!string.IsNullOrEmpty(request.renderer))
             {
-                renderer = avatar.GetComponentsInChildren<Renderer>(true).FirstOrDefault(r => r.name == request.renderer);
+                renderer = avatar.GetComponentsInChildren<Renderer>(true).Where(r => r.name == request.renderer).OrderByDescending(r => r.gameObject.activeInHierarchy).FirstOrDefault();
             }
             else if (Selection.activeGameObject != null)
             {
@@ -317,6 +340,57 @@ namespace ToumaMeshEval
             return box.o;
         }
 
+        static GameObject ResolveAvatar(EvalRequest request)
+        {
+            var avatar = AllSceneObjects().FirstOrDefault(o => o.name == request.avatar && o.TryGetComponent<Animator>(out _));
+            if (avatar == null) throw new InvalidOperationException($"Avatar '{request.avatar}' not found.");
+            return avatar;
+        }
+
+        static void Entries(EvalRequest request, EvalResult result)
+        {
+            var avatar = ResolveAvatar(request);
+            result.avatar = avatar.name;
+            result.entries.Clear();
+            result.entriesTotalTarget = 0;
+            foreach (var cascading in avatar.GetComponentsInChildren<Touma.MeshSimplification.Ndmf.AvatarMeshSimplifierTouma>(true))
+            {
+                result.entries.Add($"# component {cascading.name} budget={cascading.TargetTriangleCount} autoAdjust={cascading.AutoAdjustEnabled}");
+                foreach (var entry in cascading.Entries)
+                {
+                    var target = entry.RendererObjectReference.Get(cascading);
+                    var renderer = target != null ? target.GetComponent<Renderer>() : null;
+                    var mesh = renderer != null ? GetMesh(renderer) : null;
+                    var source = mesh != null ? CountTriangles(mesh) : 0;
+                    var active = target != null && target.activeInHierarchy;
+                    var effective = entry.Enabled ? entry.TargetTriangleCount : source;
+                    if (active) result.entriesTotalTarget += effective;
+                    result.entries.Add($"{(target != null ? target.name : "<missing>")}\tenabled={entry.Enabled}\tactive={active}\ttarget={entry.TargetTriangleCount}\tsource={source}\tfixed={entry.Fixed}\toptions={OptionsToJson(entry.Options)}");
+                }
+            }
+        }
+
+        static void SetEntry(EvalRequest request, EvalResult result)
+        {
+            var avatar = ResolveAvatar(request);
+            var found = false;
+            foreach (var cascading in avatar.GetComponentsInChildren<Touma.MeshSimplification.Ndmf.AvatarMeshSimplifierTouma>(true))
+            {
+                foreach (var entry in cascading.Entries)
+                {
+                    var target = entry.RendererObjectReference.Get(cascading);
+                    if (target == null || target.name != request.renderer || !target.activeInHierarchy) continue;
+                    Undo.RecordObject(cascading, "Touma Mesh Eval: set entry");
+                    if (request.setTarget >= 0) entry.TargetTriangleCount = request.setTarget;
+                    if (!string.IsNullOrWhiteSpace(request.setOptions)) entry.Options = ApplyOverrides(entry.Options, request.setOptions);
+                    if (request.setEnabled >= 0) entry.Enabled = request.setEnabled != 0;
+                    EditorUtility.SetDirty(cascading);
+                    found = true;
+                }
+            }
+            if (!found) throw new InvalidOperationException($"No cascading entry for '{request.renderer}'.");
+        }
+
         static void Info(EvalRequest request, EvalResult result)
         {
             var (avatar, renderer) = Resolve(request);
@@ -348,7 +422,7 @@ namespace ToumaMeshEval
             public float height;
         }
 
-        static Framing ComputeFraming(GameObject avatar, SkinnedMeshRenderer source, Mesh bakedOriginal, Transform bakeTransform)
+        static Framing ComputeFraming(GameObject avatar, SkinnedMeshRenderer source, Mesh bakedOriginal, Transform bakeTransform, bool headOnly)
         {
             var inverseRotation = Quaternion.Inverse(bakeTransform.rotation);
             var framing = new Framing
@@ -363,7 +437,7 @@ namespace ToumaMeshEval
             var animator = avatar.GetComponent<Animator>();
             var head = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.Head) : null;
             var any = false;
-            if (head != null && mesh.isReadable)
+            if (headOnly && head != null && mesh.isReadable)
             {
                 var bones = source.bones;
                 var isHeadBone = bones.Select(b => b != null && (b == head || b.IsChildOf(head))).ToArray();
@@ -404,8 +478,62 @@ namespace ToumaMeshEval
             }
             var c = (min + max) * 0.5f;
             framing.center = right * c.x + framing.up * c.y + framing.forward * c.z;
-            framing.height = Mathf.Max(max.y - min.y, max.x - min.x) * 1.1f;
+            framing.height = Mathf.Max(max.y - min.y, max.x - min.x) * (headOnly ? 1.1f : 1.04f);
             return framing;
+        }
+
+        static void ApplyMuscles(GameObject avatar, List<EvalMuscle> muscles)
+        {
+            var animator = avatar.GetComponent<Animator>();
+            if (animator == null || !animator.isHuman || animator.avatar == null) throw new InvalidOperationException("Posing needs a humanoid Animator.");
+            // Rest pose world transforms, to keep Modular Avatar outfit bones attached to the avatar bones.
+            var rest = avatar.GetComponentsInChildren<Transform>(true).ToDictionary(t => t, t => (t.position, t.rotation));
+            using var handler = new HumanPoseHandler(animator.avatar, avatar.transform);
+            var pose = new HumanPose();
+            handler.GetHumanPose(ref pose);
+            foreach (var muscle in muscles)
+            {
+                var index = Array.IndexOf(HumanTrait.MuscleName, muscle.name);
+                if (index < 0) throw new ArgumentException($"Unknown muscle '{muscle.name}'.");
+                pose.muscles[index] = muscle.value;
+            }
+            handler.SetHumanPose(ref pose);
+            FollowMergeArmatures(avatar, rest);
+        }
+
+        /// <summary>
+        /// In edit mode an outfit merged with MA Merge Armature still has its own bones; move each one with the avatar
+        /// bone it will be merged into (matched by name without the prefix/suffix), keeping the rest pose offset.
+        /// </summary>
+        static void FollowMergeArmatures(GameObject avatar, Dictionary<Transform, (Vector3 position, Quaternion rotation)> rest)
+        {
+            foreach (var merge in avatar.GetComponentsInChildren<nadena.dev.modular_avatar.core.ModularAvatarMergeArmature>(true))
+            {
+                var target = merge.mergeTargetObject;
+                if (target == null) continue;
+                Follow(merge.transform, target.transform, merge.prefix ?? "", merge.suffix ?? "", rest);
+            }
+        }
+
+        static void Follow(Transform outfit, Transform target, string prefix, string suffix, Dictionary<Transform, (Vector3 position, Quaternion rotation)> rest)
+        {
+            foreach (Transform child in outfit)
+            {
+                var name = child.name;
+                if (prefix.Length > 0 && name.StartsWith(prefix)) name = name.Substring(prefix.Length);
+                if (suffix.Length > 0 && name.EndsWith(suffix)) name = name.Substring(0, name.Length - suffix.Length);
+                var match = target.Find(name);
+                if (match == null) continue;
+                if (rest.TryGetValue(match, out var targetRest) && rest.TryGetValue(child, out var childRest))
+                {
+                    // child_world = target_posed * inverse(target_rest) * child_rest
+                    var deltaRotation = match.rotation * Quaternion.Inverse(targetRest.rotation);
+                    child.SetPositionAndRotation(
+                        match.position + deltaRotation * (childRest.position - targetRest.position),
+                        deltaRotation * childRest.rotation);
+                }
+                Follow(child, match, prefix, suffix, rest);
+            }
         }
 
         static Mesh Bake(SkinnedMeshRenderer source, Mesh mesh, Transform bakeTransform, List<EvalBlend> blends)
@@ -441,7 +569,7 @@ namespace ToumaMeshEval
             }
         }
 
-        static Texture2D RenderView(PreviewRenderUtility pru, Mesh mesh, Material[] materials, Framing framing, EvalView view, int size, Material? wireMaterial, bool mask = false)
+        static Texture2D RenderView(PreviewRenderUtility pru, Mesh mesh, Material[] materials, Framing framing, EvalView view, int size, Material? wireMaterial, bool mask = false, List<(Mesh mesh, Matrix4x4 matrix, Material[] materials)>? extras = null)
         {
             var rotation = Quaternion.AngleAxis(view.yaw, framing.up) * Quaternion.AngleAxis(-view.pitch, Vector3.Cross(framing.up, framing.forward).normalized);
             var direction = rotation * framing.forward;
@@ -472,6 +600,18 @@ namespace ToumaMeshEval
                 var material = wireMaterial != null ? wireMaterial : materials.Length == 0 ? null : materials[Mathf.Min(i, materials.Length - 1)];
                 if (material == null) continue;
                 pru.DrawMesh(mesh, Matrix4x4.identity, material, i);
+            }
+            if (extras != null && (wireMaterial == null || mask))
+            {
+                foreach (var extra in extras)
+                {
+                    for (int i = 0; i < extra.mesh.subMeshCount; i++)
+                    {
+                        var material = mask ? wireMaterial : extra.materials.Length == 0 ? null : extra.materials[Mathf.Min(i, extra.materials.Length - 1)];
+                        if (material == null) continue;
+                        pru.DrawMesh(extra.mesh, extra.matrix, material, i);
+                    }
+                }
             }
             var oldWire = GL.wireframe;
             GL.wireframe = wireMaterial != null && !mask;
@@ -547,15 +687,31 @@ namespace ToumaMeshEval
             var size = request.size <= 0 ? 512 : request.size;
 
             var materials = renderer.sharedMaterials;
-            var wireMaterial = new Material(Shader.Find("Hidden/Internal-Colored")) { hideFlags = HideFlags.HideAndDontSave };
+            var wireMaterial = new Material(Shader.Find("Hidden/ToumaMeshEval/Flat")) { hideFlags = HideFlags.HideAndDontSave };
             wireMaterial.SetColor("_Color", new Color(0.1f, 0.1f, 0.15f, 1f));
-            var maskMaterial = new Material(Shader.Find("Hidden/Internal-Colored")) { hideFlags = HideFlags.HideAndDontSave };
+            var maskMaterial = new Material(Shader.Find("Hidden/ToumaMeshEval/Flat")) { hideFlags = HideFlags.HideAndDontSave };
             maskMaterial.SetColor("_Color", Color.white);
 
             var meshes = new List<(EvalVariant variant, Mesh baked, Mesh? simplified)>();
+            var extras = new List<(Mesh mesh, Matrix4x4 matrix, Material[] materials)>();
+            var snapshot = avatar.GetComponentsInChildren<Transform>(true).Select(t => (t, t.localPosition, t.localRotation, t.localScale)).ToList();
             var pru = new PreviewRenderUtility();
             try
             {
+                if (request.muscles.Count > 0)
+                {
+                    ApplyMuscles(avatar, request.muscles);
+                }
+                var targetSpace = Matrix4x4.TRS(renderer.transform.position, renderer.transform.rotation, Vector3.one).inverse;
+                foreach (var extraName in request.extraRenderers)
+                {
+                    var extraRenderer = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.name == extraName).OrderByDescending(r => r.gameObject.activeInHierarchy).FirstOrDefault();
+                    if (extraRenderer == null) throw new InvalidOperationException($"Extra renderer '{extraName}' not found.");
+                    var bakedExtra = Bake(extraRenderer, extraRenderer.sharedMesh, extraRenderer.transform, request.blendShapes);
+                    var matrix = targetSpace * Matrix4x4.TRS(extraRenderer.transform.position, extraRenderer.transform.rotation, Vector3.one);
+                    extras.Add((bakedExtra, matrix, extraRenderer.sharedMaterials));
+                }
+
                 foreach (var variant in request.variants)
                 {
                     var variantResult = new EvalVariantResult { name = variant.name };
@@ -583,14 +739,14 @@ namespace ToumaMeshEval
                     result.variants.Add(variantResult);
                 }
 
-                var framing = ComputeFraming(avatar, skinned, meshes[0].baked, renderer.transform);
+                var framing = ComputeFraming(avatar, skinned, meshes[0].baked, renderer.transform, request.framing != "mesh");
 
                 foreach (var view in request.views)
                 {
                     if (view.zoom <= 0) view.zoom = 1;
-                    var shaded = meshes.Select(m => RenderView(pru, m.baked, materials, framing, view, size, null)).ToList();
+                    var shaded = meshes.Select(m => RenderView(pru, m.baked, materials, framing, view, size, null, false, extras)).ToList();
                     var wires = request.wireframe ? meshes.Select(m => RenderView(pru, m.baked, materials, framing, view, size, wireMaterial)).ToList() : null;
-                    var masks = meshes.Select(m => RenderView(pru, m.baked, materials, framing, view, size, maskMaterial, true)).ToList();
+                    var masks = meshes.Select(m => RenderView(pru, m.baked, materials, framing, view, size, maskMaterial, true, extras)).ToList();
                     var heats = new List<Texture2D>();
                     for (int i = 0; i < meshes.Count; i++)
                     {
@@ -627,6 +783,14 @@ namespace ToumaMeshEval
             finally
             {
                 pru.Cleanup();
+                foreach (var (t, position, rotation, scale) in snapshot)
+                {
+                    if (t == null) continue;
+                    t.localPosition = position;
+                    t.localRotation = rotation;
+                    t.localScale = scale;
+                }
+                foreach (var extra in extras) Object.DestroyImmediate(extra.mesh);
                 foreach (var (_, baked, simplified) in meshes)
                 {
                     Object.DestroyImmediate(baked);
