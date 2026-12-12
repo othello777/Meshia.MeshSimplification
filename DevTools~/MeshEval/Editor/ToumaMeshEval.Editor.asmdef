@@ -5,6 +5,7 @@
         "Touma.MeshSimplification.Runtime",
         "Touma.MeshSimplification.Editor",
         "Touma.MeshSimplification.Ndmf.Runtime",
+        "Touma.MeshSimplification.Ndmf.Editor",
         "nadena.dev.modular-avatar.core",
         "nadena.dev.ndmf.runtime",
         "VRC.SDKBase",

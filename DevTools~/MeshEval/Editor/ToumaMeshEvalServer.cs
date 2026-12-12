@@ -72,6 +72,13 @@ namespace ToumaMeshEval
         public List<EvalBlend> blendShapes = new();
         public List<EvalMuscle> muscles = new();
         public List<string> extraRenderers = new();
+        public bool clipCheck;
+        public bool simplifyExtras;
+        public bool layerWeights;
+        public float gapRatio = 0.25f;
+        public float searchDistance = 0.004f;
+        public float minimumDeviation = 0.0001f;
+        public string extraOptions = "";
     }
 
     [Serializable]
@@ -81,6 +88,7 @@ namespace ToumaMeshEval
         public float meanAbsDiff;
         public float p99AbsDiff;
         public float changedPixelRatio;
+        public int newlyExposedInnerPixels;
     }
 
     [Serializable]
@@ -111,6 +119,7 @@ namespace ToumaMeshEval
         public List<string> blendShapeNames = new();
         public List<string> renderers = new();
         public List<string> entries = new();
+        public List<string> notes = new();
         public int entriesTotalTarget;
         public List<string> images = new();
         public List<EvalVariantResult> variants = new();
@@ -484,6 +493,13 @@ namespace ToumaMeshEval
             return framing;
         }
 
+        static string DescribeWeights(string name, float[]? weights)
+        {
+            if (weights == null) return $"{name}: no limits";
+            var limited = weights.Where(w => w < float.MaxValue).ToArray();
+            return $"{name}: n={weights.Length} limited={limited.Length} min={(limited.Length > 0 ? limited.Min() : 0):G3} median={(limited.Length > 0 ? limited.OrderBy(w => w).ElementAt(limited.Length / 2) : 0):G3}";
+        }
+
         static void ApplyMuscles(GameObject avatar, List<EvalMuscle> muscles)
         {
             var animator = avatar.GetComponent<Animator>();
@@ -628,6 +644,26 @@ namespace ToumaMeshEval
             return pru.EndStaticPreview();
         }
 
+        /// <summary>
+        /// Pixels where the original shows the target (red) and the variant shows an inner layer (green): new clipping.
+        /// Marks them white in the heat map.
+        /// </summary>
+        static int CountNewlyExposed(Texture2D original, Texture2D variant, Texture2D heat)
+        {
+            var a = original.GetPixels32();
+            var b = variant.GetPixels32();
+            var count = 0;
+            for (int i = 0; i < a.Length && i < b.Length; i++)
+            {
+                if (a[i].r > 200 && a[i].g < 60 && b[i].g > 200 && b[i].r < 60)
+                {
+                    count++;
+                    heat.SetPixel(i % original.width, i / original.width, Color.white);
+                }
+            }
+            return count;
+        }
+
         static EvalViewMetric Compare(Texture2D a, Texture2D b, Texture2D maskA, Texture2D maskB, string viewName, Texture2D? heat)
         {
             var pa = a.GetPixels32();
@@ -694,10 +730,38 @@ namespace ToumaMeshEval
             var maskMaterial = new Material(Shader.Find("Hidden/ToumaMeshEval/Flat")) { hideFlags = HideFlags.HideAndDontSave };
             maskMaterial.SetColor("_Color", Color.white);
 
+            if (request.clipCheck)
+            {
+                var red = new Material(Shader.Find("Hidden/ToumaMeshEval/Flat")) { hideFlags = HideFlags.HideAndDontSave };
+                red.SetColor("_Color", Color.red);
+                materials = new[] { red };
+            }
+            var green = new Material(Shader.Find("Hidden/ToumaMeshEval/Flat")) { hideFlags = HideFlags.HideAndDontSave };
+            green.SetColor("_Color", Color.green);
             var meshes = new List<(EvalVariant variant, Mesh baked, Mesh? simplified)>();
             var extras = new List<(Mesh mesh, Matrix4x4 matrix, Material[] materials)>();
             var snapshot = avatar.GetComponentsInChildren<Transform>(true).Select(t => (t, t.localPosition, t.localRotation, t.localScale)).ToList();
             var pru = new PreviewRenderUtility();
+            // Layer proximity weights are computed in the scene pose, as the NDMF build does.
+            Touma.MeshSimplification.Ndmf.Editor.LayerProximityWeights.GapRatio = request.gapRatio;
+            Touma.MeshSimplification.Ndmf.Editor.LayerProximityWeights.SearchDistance = request.searchDistance;
+            Touma.MeshSimplification.Ndmf.Editor.LayerProximityWeights.MinimumDeviation = request.minimumDeviation;
+            var layers = request.layerWeights ? Touma.MeshSimplification.Ndmf.Editor.LayerProximityWeights.CollectLayers(avatar) : null;
+            var targetWeights = layers != null ? Touma.MeshSimplification.Ndmf.Editor.LayerProximityWeights.ComputeConstraints(renderer, layers) : null;
+            if (layers != null) result.notes.Add(DescribeWeights(renderer.name, targetWeights?.MaxDeviation));
+            var extraWeightsByName = new Dictionary<string, Touma.MeshSimplification.VertexConstraints?>();
+            if (layers != null && request.simplifyExtras)
+            {
+                foreach (var extraName in request.extraRenderers)
+                {
+                    var extraRenderer = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.name == extraName).OrderByDescending(r => r.gameObject.activeInHierarchy).FirstOrDefault();
+                    if (extraRenderer != null)
+                    {
+                        extraWeightsByName[extraName] = Touma.MeshSimplification.Ndmf.Editor.LayerProximityWeights.ComputeConstraints(extraRenderer, layers);
+                        result.notes.Add(DescribeWeights(extraName, extraWeightsByName[extraName]?.MaxDeviation));
+                    }
+                }
+            }
             try
             {
                 if (request.muscles.Count > 0)
@@ -709,9 +773,27 @@ namespace ToumaMeshEval
                 {
                     var extraRenderer = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.name == extraName).OrderByDescending(r => r.gameObject.activeInHierarchy).FirstOrDefault();
                     if (extraRenderer == null) throw new InvalidOperationException($"Extra renderer '{extraName}' not found.");
-                    var bakedExtra = Bake(extraRenderer, extraRenderer.sharedMesh, extraRenderer.transform, request.blendShapes);
+                    var extraMesh = extraRenderer.sharedMesh;
+                    extraWeightsByName.TryGetValue(extraName, out var extraWeights);
+                    Mesh? simplifiedExtra = null;
+                    if (request.simplifyExtras)
+                    {
+                        var (extraOptions, extraTarget, extraBones, _) = GetBase(avatar, extraRenderer);
+                        if (!string.IsNullOrWhiteSpace(request.extraOptions)) extraOptions = ApplyOverrides(extraOptions, request.extraOptions);
+                        if (extraTarget > 0)
+                        {
+                            simplifiedExtra = new Mesh { hideFlags = HideFlags.HideAndDontSave };
+                            Touma.MeshSimplification.Editor.EditorMeshSimplifier.Simplify(
+                                extraMesh,
+                                new Touma.MeshSimplification.MeshSimplificationTarget { Kind = Touma.MeshSimplification.MeshSimplificationTargetKind.AbsoluteTriangleCount, Value = extraTarget },
+                                extraOptions, extraBones, extraWeights, simplifiedExtra);
+                            extraMesh = simplifiedExtra;
+                        }
+                    }
+                    var bakedExtra = Bake(extraRenderer, extraMesh, extraRenderer.transform, request.blendShapes);
+                    if (simplifiedExtra != null) Object.DestroyImmediate(simplifiedExtra);
                     var matrix = targetSpace * Matrix4x4.TRS(extraRenderer.transform.position, extraRenderer.transform.rotation, Vector3.one);
-                    extras.Add((bakedExtra, matrix, extraRenderer.sharedMaterials));
+                    extras.Add((bakedExtra, matrix, request.clipCheck ? new[] { green } : extraRenderer.sharedMaterials));
                 }
 
                 foreach (var variant in request.variants)
@@ -731,7 +813,7 @@ namespace ToumaMeshEval
                         Touma.MeshSimplification.Editor.EditorMeshSimplifier.Simplify(
                             sourceMesh,
                             new Touma.MeshSimplification.MeshSimplificationTarget { Kind = Touma.MeshSimplification.MeshSimplificationTargetKind.AbsoluteTriangleCount, Value = target },
-                            options, bones, simplified);
+                            options, bones, targetWeights, simplified);
                         variantResult.milliseconds = stopwatch.Elapsed.TotalMilliseconds;
                         meshToBake = simplified;
                     }
@@ -754,6 +836,10 @@ namespace ToumaMeshEval
                     {
                         var heat = new Texture2D(size, size, TextureFormat.RGBA32, false);
                         var metric = Compare(shaded[0], shaded[i], masks[0], masks[i], view.name, heat);
+                        if (request.clipCheck)
+                        {
+                            metric.newlyExposedInnerPixels = CountNewlyExposed(shaded[0], shaded[i], heat);
+                        }
                         heat.Apply();
                         heats.Add(heat);
                         result.variants[i].metrics.Add(metric);
@@ -800,6 +886,7 @@ namespace ToumaMeshEval
                 }
                 Object.DestroyImmediate(wireMaterial);
                 Object.DestroyImmediate(maskMaterial);
+                Object.DestroyImmediate(green);
             }
         }
     }
