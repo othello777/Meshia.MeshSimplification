@@ -106,6 +106,17 @@ namespace Touma.MeshSimplification
         [Min(0)]
         public float UvErrorWeight;
 
+        /// <summary>
+        /// Keeps small separate parts (metal eyelets, rings, buttons, rivets) round. <br/>
+        /// The error of each separate part is scaled by <c>(largest part size / part size)^2</c>, making it relative to the part's own size.
+        /// Use it for garments with small hardware; on meshes whose small parts do not matter (teeth inside a face) it wastes triangles.
+        /// </summary>
+        [Tooltip("Keeps small separate parts such as metal eyelets, rings, buttons and rivets round.\n" +
+            "Use it for garments with small hardware; it wastes triangles on meshes whose small parts do not matter.")]
+        public bool PreserveSmallParts;
+
+        internal const float SmallPartExponent = 2f;
+
 
         public readonly override bool Equals(object obj)
         {
@@ -128,7 +139,8 @@ namespace Touma.MeshSimplification
                    ConstrainOptimalPosition == other.ConstrainOptimalPosition &&
                    MaxCollapseDisplacementFactor == other.MaxCollapseDisplacementFactor &&
                    UseAttributeAwareError == other.UseAttributeAwareError &&
-                   UvErrorWeight == other.UvErrorWeight;
+                   UvErrorWeight == other.UvErrorWeight &&
+                   PreserveSmallParts == other.PreserveSmallParts;
         }
 
         public readonly override int GetHashCode()
@@ -149,6 +161,7 @@ namespace Touma.MeshSimplification
             hashCode.Add(MaxCollapseDisplacementFactor);
             hashCode.Add(UseAttributeAwareError);
             hashCode.Add(UvErrorWeight);
+            hashCode.Add(PreserveSmallParts);
             return hashCode.ToHashCode();
         }
 

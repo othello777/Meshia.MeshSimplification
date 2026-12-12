@@ -66,6 +66,8 @@ namespace Touma.MeshSimplification
         /// Vertices at exactly the same position; kept welded while merging. See <see cref="CollectSeamPartnersJob"/>.
         /// </summary>
         public NativeParallelMultiHashMap<int, int> VertexSeamPartners;
+        public NativeArray<float> VertexMaxDeviation;
+        public NativeArray<int> VertexPlaneCounts;
         [ReadOnly]
 
         public Mesh.MeshData Mesh;
@@ -97,6 +99,8 @@ namespace Touma.MeshSimplification
             UvErrorWeight = Options.UvErrorWeight,
             VertexSeamPartners = VertexSeamPartners,
             Triangles = Triangles,
+            VertexMaxDeviation = VertexMaxDeviation,
+            VertexPlaneCounts = VertexPlaneCounts,
         };
 
         PreservedVertexPredicator PreservedVertexPredicator => new()
@@ -453,6 +457,11 @@ namespace Touma.MeshSimplification
 
 
                 VertexErrorQuadrics.ElementAt(vertexA) += VertexErrorQuadrics[vertexB];
+                if (VertexMaxDeviation.Length != 0)
+                {
+                    VertexMaxDeviation[vertexA] = math.min(VertexMaxDeviation[vertexA], VertexMaxDeviation[vertexB]);
+                    VertexPlaneCounts[vertexA] += VertexPlaneCounts[vertexB];
+                }
                 if (Options.UseAttributeAwareError && VertexAttributeErrorQuadrics.Length != 0)
                 {
                     VertexAttributeErrorQuadrics.ElementAt(vertexA) += VertexAttributeErrorQuadrics[vertexB];

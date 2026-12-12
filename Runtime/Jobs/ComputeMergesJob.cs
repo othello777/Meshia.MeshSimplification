@@ -46,6 +46,10 @@ namespace Touma.MeshSimplification
         public NativeParallelMultiHashMap<int, int> VertexSeamPartners;
         [ReadOnly]
         public NativeArray<int3> Triangles;
+        [ReadOnly]
+        public NativeArray<float> VertexMaxDeviation;
+        [ReadOnly]
+        public NativeArray<int> VertexPlaneCounts;
         public void Execute(int index)
         {
             var mergeFactory = new MergeFactory
@@ -71,6 +75,8 @@ namespace Touma.MeshSimplification
                 VertexContainingSubMeshIndices = VertexContainingSubMeshIndices,
                 VertexSeamPartners = VertexSeamPartners,
                 Triangles = Triangles,
+                VertexMaxDeviation = VertexMaxDeviation,
+                VertexPlaneCounts = VertexPlaneCounts,
             };
             var edge = Edges[index];
             if (!mergeFactory.TryCreateMerge(edge, 0, 0, out var merge))

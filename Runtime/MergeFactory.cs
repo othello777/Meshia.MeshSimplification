@@ -35,6 +35,11 @@ namespace Touma.MeshSimplification
         /// </summary>
         public NativeParallelMultiHashMap<int, int> VertexSeamPartners;
         public NativeArray<int3> Triangles;
+        /// <summary>
+        /// Per vertex deviation limit (mesh units) and the number of planes accumulated in its quadric. Empty when unused.
+        /// </summary>
+        public NativeArray<float> VertexMaxDeviation;
+        public NativeArray<int> VertexPlaneCounts;
 
         PreservedVertexPredicator PreservedVertexPredicator => new()
         {
@@ -75,6 +80,10 @@ namespace Touma.MeshSimplification
                 {
                     return false;
                 }
+                if (ExceedsDeviationLimit(x, y, position))
+                {
+                    return false;
+                }
                 merge = new VertexMerge
                 {
                     VertexAIndex = x,
@@ -103,6 +112,19 @@ namespace Touma.MeshSimplification
                 return false;
             }
 
+            if (ExceedsDeviationLimit(x, y, VertexPositionBuffer[x]))
+            {
+                costYOntoX = float.PositiveInfinity;
+            }
+            if (ExceedsDeviationLimit(x, y, VertexPositionBuffer[y]))
+            {
+                costXOntoY = float.PositiveInfinity;
+            }
+            if (float.IsPositiveInfinity(costXOntoY) && float.IsPositiveInfinity(costYOntoX))
+            {
+                return false;
+            }
+
             int stay, move, stayVersion, moveVersion;
             float groupCost;
             if (costYOntoX <= costXOntoY)
@@ -126,6 +148,26 @@ namespace Touma.MeshSimplification
                 Flags = VertexMergeFlags.KeepA | (IsSeamVertex(move) ? VertexMergeFlags.SeamGroup : 0),
             };
             return true;
+        }
+
+        /// <summary>
+        /// Whether merging <paramref name="a"/> and <paramref name="b"/> at <paramref name="position"/> deviates from the
+        /// original surface more than either vertex allows (RMS distance to the planes accumulated in their quadrics).
+        /// </summary>
+        readonly bool ExceedsDeviationLimit(int a, int b, float3 position)
+        {
+            if (VertexMaxDeviation.Length == 0)
+            {
+                return false;
+            }
+            var limit = math.min(VertexMaxDeviation[a], VertexMaxDeviation[b]);
+            if (limit >= float.MaxValue)
+            {
+                return false;
+            }
+            var error = math.max((VertexErrorQuadrics[a] + VertexErrorQuadrics[b]).ComputeError(position), 0f);
+            var planes = math.max(VertexPlaneCounts[a] + VertexPlaneCounts[b], 1);
+            return error / planes > limit * limit;
         }
 
         public readonly bool IsSeamVertex(int vertex) => VertexSeamPartners.IsCreated && VertexSeamPartners.ContainsKey(vertex);

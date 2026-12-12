@@ -42,6 +42,16 @@ namespace Touma.MeshSimplification
         NativeList<ErrorQuadric> VertexErrorQuadrics;
         NativeList<AttributeErrorQuadric> VertexAttributeErrorQuadrics;
         NativeParallelMultiHashMap<int, int> VertexSeamPartners;
+        /// <summary>
+        /// Optional caller supplied per vertex importance (multiplies the error of each vertex); owned by the caller.
+        /// </summary>
+        internal NativeArray<float> ExternalVertexWeights;
+        /// <summary>
+        /// Optional caller supplied per vertex deviation limit (mesh units); owned by the caller, copied at load.
+        /// </summary>
+        internal NativeArray<float> ExternalVertexMaxDeviation;
+        NativeList<float> VertexMaxDeviation;
+        NativeList<int> VertexPlaneCounts;
 
         NativeList<int> VertexVersions;
 
@@ -84,7 +94,7 @@ namespace Touma.MeshSimplification
         public static void Simplify(Mesh mesh, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? preserveBorderEdgesBoneIndices, Mesh destination)
             => Simplify(mesh, target, options, preserveBorderEdgesBoneIndices, destination, false);
 
-        internal static void Simplify(Mesh mesh, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? preserveBorderEdgesBoneIndices, Mesh destination, bool useMeshUtility)
+        internal static void Simplify(Mesh mesh, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? preserveBorderEdgesBoneIndices, Mesh destination, bool useMeshUtility, VertexConstraints? constraints = null)
         {
             Allocator allocator = Unity.Collections.Allocator.TempJob;
             var originalMeshDataArray = AcquireReadOnlyMeshData(mesh, useMeshUtility);
@@ -92,6 +102,11 @@ namespace Touma.MeshSimplification
             var blendShapes = BlendShapeData.GetMeshBlendShapes(mesh, allocator);
 
             var meshSimplifier = new MeshSimplifier(allocator);
+            var constraintsForMesh = constraints;
+            var nativeVertexWeights = constraintsForMesh?.Weights is { } weightsForMesh ? new NativeArray<float>(weightsForMesh, allocator) : default;
+            var nativeMaxDeviation = constraintsForMesh?.MaxDeviation is { } maxDeviationForMesh ? new NativeArray<float>(maxDeviationForMesh, allocator) : default;
+            meshSimplifier.ExternalVertexWeights = nativeVertexWeights;
+            meshSimplifier.ExternalVertexMaxDeviation = nativeMaxDeviation;
 
             NativeBitArray nativePreserveBorderEdgesBoneIndices = new(preserveBorderEdgesBoneIndices?.Length ?? 0, allocator, NativeArrayOptions.UninitializedMemory);
             if (preserveBorderEdgesBoneIndices is not null)
@@ -103,6 +118,8 @@ namespace Touma.MeshSimplification
             }
 
             var load = meshSimplifier.ScheduleLoadMeshData(originalMeshData, options, nativePreserveBorderEdgesBoneIndices);
+            if (nativeVertexWeights.IsCreated) nativeVertexWeights.Dispose(load);
+            if (nativeMaxDeviation.IsCreated) nativeMaxDeviation.Dispose(load);
 
             var simplifiedMeshDataArray = Mesh.AllocateWritableMeshData(1);
             NativeList<BlendShapeData> simplifiedBlendShapes = new(allocator);
@@ -135,7 +152,7 @@ namespace Touma.MeshSimplification
         public static void SimplifyBatch(IReadOnlyList<(Mesh Mesh, MeshSimplificationTarget Target, MeshSimplifierOptions Options, BitArray? PreserveBorderEdgesBoneIndices, Mesh Destination)> parameters)
             => SimplifyBatch(parameters, false);
 
-        internal static void SimplifyBatch(IReadOnlyList<(Mesh Mesh, MeshSimplificationTarget Target, MeshSimplifierOptions Options, BitArray? PreserveBorderEdgesBoneIndices, Mesh Destination)> parameters, bool useMeshUtility)
+        internal static void SimplifyBatch(IReadOnlyList<(Mesh Mesh, MeshSimplificationTarget Target, MeshSimplifierOptions Options, BitArray? PreserveBorderEdgesBoneIndices, Mesh Destination)> parameters, bool useMeshUtility, IReadOnlyList<VertexConstraints?>? constraints = null)
         {
             Allocator allocator = Unity.Collections.Allocator.TempJob;
 
@@ -162,6 +179,11 @@ namespace Touma.MeshSimplification
                     var blendShapes = BlendShapeData.GetMeshBlendShapes(mesh, allocator);
                     blendShapesList[i] = blendShapes;
                     var meshSimplifier = new MeshSimplifier(allocator);
+                    var constraintsForMesh = (constraints is not null && i < constraints.Count ? constraints[i] : null);
+                    var nativeVertexWeights = constraintsForMesh?.Weights is { } weightsForMesh ? new NativeArray<float>(weightsForMesh, allocator) : default;
+                    var nativeMaxDeviation = constraintsForMesh?.MaxDeviation is { } maxDeviationForMesh ? new NativeArray<float>(maxDeviationForMesh, allocator) : default;
+                    meshSimplifier.ExternalVertexWeights = nativeVertexWeights;
+                    meshSimplifier.ExternalVertexMaxDeviation = nativeMaxDeviation;
                     NativeBitArray nativePreserveBorderEdgesBoneIndices = new(preserveBorderEdgesBoneIndices?.Length ?? 0, allocator, NativeArrayOptions.UninitializedMemory);
                     if (preserveBorderEdgesBoneIndices is not null)
                     {
@@ -171,6 +193,8 @@ namespace Touma.MeshSimplification
                         }
                     }
                     var load = meshSimplifier.ScheduleLoadMeshData(originalMeshData, options, nativePreserveBorderEdgesBoneIndices);
+                    if (nativeVertexWeights.IsCreated) nativeVertexWeights.Dispose(load);
+                    if (nativeMaxDeviation.IsCreated) nativeMaxDeviation.Dispose(load);
                     NativeList<BlendShapeData> simplifiedBlendShapes = new(allocator);
                     simplifiedBlendShapesList[i] = simplifiedBlendShapes;
 
@@ -229,7 +253,10 @@ namespace Touma.MeshSimplification
         public static Task SimplifyAsync(Mesh mesh, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? preserveBorderEdgesBoneIndices, Mesh destination, CancellationToken cancellationToken = default)
             => SimplifyAsync(mesh, target, options, preserveBorderEdgesBoneIndices, destination, false, cancellationToken);
 
-        internal static async Task SimplifyAsync(Mesh mesh, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? preserveBorderEdgesBoneIndices, Mesh destination, bool useMeshUtility, CancellationToken cancellationToken = default)
+        internal static Task SimplifyAsync(Mesh mesh, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? preserveBorderEdgesBoneIndices, Mesh destination, bool useMeshUtility, CancellationToken cancellationToken = default)
+            => SimplifyAsync(mesh, target, options, preserveBorderEdgesBoneIndices, (VertexConstraints?)null, destination, useMeshUtility, cancellationToken);
+
+        internal static async Task SimplifyAsync(Mesh mesh, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? preserveBorderEdgesBoneIndices, VertexConstraints? constraints, Mesh destination, bool useMeshUtility, CancellationToken cancellationToken = default)
         {
             Allocator allocator = Unity.Collections.Allocator.Persistent;
             var originalMeshDataArray = AcquireReadOnlyMeshData(mesh, useMeshUtility);
@@ -237,6 +264,11 @@ namespace Touma.MeshSimplification
             var blendShapes = BlendShapeData.GetMeshBlendShapes(mesh, allocator);
 
             var meshSimplifier = new MeshSimplifier(allocator);
+            var constraintsForMesh = constraints;
+            var nativeVertexWeights = constraintsForMesh?.Weights is { } weightsForMesh ? new NativeArray<float>(weightsForMesh, allocator) : default;
+            var nativeMaxDeviation = constraintsForMesh?.MaxDeviation is { } maxDeviationForMesh ? new NativeArray<float>(maxDeviationForMesh, allocator) : default;
+            meshSimplifier.ExternalVertexWeights = nativeVertexWeights;
+            meshSimplifier.ExternalVertexMaxDeviation = nativeMaxDeviation;
 
             NativeBitArray nativePreserveBorderEdgesBoneIndices = new(preserveBorderEdgesBoneIndices?.Length ?? 0, allocator, NativeArrayOptions.UninitializedMemory);
             if(preserveBorderEdgesBoneIndices is not null)
@@ -248,6 +280,8 @@ namespace Touma.MeshSimplification
             }
 
             var load = meshSimplifier.ScheduleLoadMeshData(originalMeshData, options, nativePreserveBorderEdgesBoneIndices);
+            if (nativeVertexWeights.IsCreated) nativeVertexWeights.Dispose(load);
+            if (nativeMaxDeviation.IsCreated) nativeMaxDeviation.Dispose(load);
 
             var simplifiedMeshDataArray = Mesh.AllocateWritableMeshData(1);
             NativeList<BlendShapeData> simplifiedBlendShapes = new(allocator);
@@ -403,6 +437,10 @@ namespace Touma.MeshSimplification
             VertexErrorQuadrics = new(allocator);
             VertexAttributeErrorQuadrics = new(allocator);
             VertexSeamPartners = new(0, allocator);
+            ExternalVertexWeights = default;
+            ExternalVertexMaxDeviation = default;
+            VertexMaxDeviation = new(allocator);
+            VertexPlaneCounts = new(allocator);
 
 
             VertexVersions = new(allocator);
@@ -546,12 +584,67 @@ namespace Touma.MeshSimplification
                 ? ScheduleInitializeVertexAttributeErrorQuadrics(meshData, borderEdges, options, dependency, constructVertexPositionBuffer, constructVertexTexcoord0Buffer, constructTriangles, constructVertexContainingTrianglesAndTriangleDiscardedBits, collectBorderEdges)
                 : new JobHandle();
 
+            var hasExternalWeights = ExternalVertexWeights.IsCreated && ExternalVertexWeights.Length == meshData.vertexCount;
+            if (options.PreserveSmallParts || hasExternalWeights)
+            {
+                var vertexWeights = CollectionHelper.CreateNativeArray<double>(meshData.vertexCount, Allocator, NativeArrayOptions.UninitializedMemory);
+                var externalWeights = hasExternalWeights ? ExternalVertexWeights : CollectionHelper.CreateNativeArray<float>(0, Allocator);
+                var computeWeights = new InitializeVertexWeightsJob
+                {
+                    ExternalWeights = externalWeights,
+                    VertexWeights = vertexWeights,
+                }.Schedule(dependency);
+                if (!hasExternalWeights)
+                {
+                    externalWeights.Dispose(computeWeights);
+                }
+                if (options.PreserveSmallParts)
+                {
+                    computeWeights = new ComputePartSizeWeightsJob
+                    {
+                        VertexPositionBuffer = VertexPositionBuffer.AsDeferredJobArray(),
+                        Triangles = Triangles.AsDeferredJobArray(),
+                        VertexSeamPartners = VertexSeamPartners,
+                        Exponent = MeshSimplifierOptions.SmallPartExponent,
+                        VertexWeights = vertexWeights,
+                    }.Schedule(stackalloc[] { constructVertexPositionBuffer, constructTriangles, collectSeamPartners, computeWeights }.CombineDependencies());
+                }
+                var scaleQuadrics = new ScaleVertexQuadricsJob
+                {
+                    VertexWeights = vertexWeights,
+                    VertexErrorQuadrics = VertexErrorQuadrics.AsDeferredJobArray(),
+                    VertexAttributeErrorQuadrics = VertexAttributeErrorQuadrics.AsDeferredJobArray(),
+                }.Schedule(VertexErrorQuadrics, JobsUtility.CacheLineSize, stackalloc[] { computeWeights, constructVertexErrorQuadrics, constructVertexAttributeErrorQuadrics }.CombineDependencies());
+                vertexWeights.Dispose(scaleQuadrics);
+                constructVertexErrorQuadrics = scaleQuadrics;
+                constructVertexAttributeErrorQuadrics = scaleQuadrics;
+            }
+
+            var hasMaxDeviation = ExternalVertexMaxDeviation.IsCreated && ExternalVertexMaxDeviation.Length == meshData.vertexCount;
+            JobHandle constructDeviationLimits = dependency;
+            if (hasMaxDeviation)
+            {
+                VertexMaxDeviation.ResizeUninitialized(meshData.vertexCount);
+                VertexMaxDeviation.AsArray().CopyFrom(ExternalVertexMaxDeviation);
+                VertexPlaneCounts.ResizeUninitialized(meshData.vertexCount);
+                constructDeviationLimits = new CountVertexPlanesJob
+                {
+                    VertexContainingTriangles = VertexContainingTriangles,
+                    VertexPlaneCounts = VertexPlaneCounts.AsArray(),
+                }.Schedule(meshData.vertexCount, 256, constructVertexContainingTrianglesAndTriangleDiscardedBits);
+            }
+            else
+            {
+                VertexMaxDeviation.Clear();
+                VertexPlaneCounts.Clear();
+            }
+
             edges.Dispose(stackalloc[] { constructMergePairs, constructVertexIsBorderEdgeBits, constructVertexErrorQuadrics, constructVertexAttributeErrorQuadrics, collectBorderEdges }.CombineDependencies());
             borderEdges.Dispose(stackalloc[] { constructVertexIsBorderEdgeBits, constructVertexErrorQuadrics, constructVertexAttributeErrorQuadrics }.CombineDependencies());
 
             triangleErrorQuadrics.Dispose(constructVertexErrorQuadrics);
 
-            var constructVertexMerges = ScheduleInitializeVertexMerges(mergePairs, preserveBorderEdgesBoneIndices, constructVertexPositionBuffer, constructVertexBlendIndicesBuffer, constructVertexErrorQuadrics, constructTriangleNormalsAndErrorQuadrics, constructVertexContainingTrianglesAndTriangleDiscardedBits, constructVertexIsBorderEdgeBits, constructMergePairs, collectVertexContainingSubMeshIndices, markUVSeamVertices, constructVertexAttributeErrorQuadrics, constructVertexTexcoord0Buffer, collectSeamPartners);
+            var constructVertexMerges = ScheduleInitializeVertexMerges(mergePairs, preserveBorderEdgesBoneIndices, constructVertexPositionBuffer, constructVertexBlendIndicesBuffer, constructVertexErrorQuadrics, constructTriangleNormalsAndErrorQuadrics, constructVertexContainingTrianglesAndTriangleDiscardedBits, constructVertexIsBorderEdgeBits, constructMergePairs, collectVertexContainingSubMeshIndices, markUVSeamVertices, constructVertexAttributeErrorQuadrics, constructVertexTexcoord0Buffer, JobHandle.CombineDependencies(collectSeamPartners, constructDeviationLimits));
 
             mergePairs.Dispose(constructVertexMerges);
 
@@ -559,6 +652,7 @@ namespace Touma.MeshSimplification
             {
                 dependency,
                 collectSeamPartners,
+                constructDeviationLimits,
 
                 constructVertexPositionBuffer,
 
@@ -670,6 +764,8 @@ namespace Touma.MeshSimplification
                 PreserveBorderEdgesBoneIndices = preserveBorderEdgesBoneIndices,
                 SmartLinks = SmartLinks,
                 VertexSeamPartners = VertexSeamPartners,
+                VertexMaxDeviation = VertexMaxDeviation.AsArray(),
+                VertexPlaneCounts = VertexPlaneCounts.AsArray(),
             }.Schedule(dependency);
         }
 
@@ -746,6 +842,8 @@ namespace Touma.MeshSimplification
                 VertexErrorQuadrics.Dispose(inputDeps),
                 VertexAttributeErrorQuadrics.Dispose(inputDeps),
                 VertexSeamPartners.Dispose(inputDeps),
+                VertexMaxDeviation.Dispose(inputDeps),
+                VertexPlaneCounts.Dispose(inputDeps),
                 VertexVersions.Dispose(inputDeps),
                 Triangles.Dispose(inputDeps),
                 TriangleNormals.Dispose(inputDeps),
@@ -787,6 +885,8 @@ namespace Touma.MeshSimplification
             VertexErrorQuadrics.Dispose();
             VertexAttributeErrorQuadrics.Dispose();
             VertexSeamPartners.Dispose();
+            VertexMaxDeviation.Dispose();
+            VertexPlaneCounts.Dispose();
             VertexVersions.Dispose();
             Triangles.Dispose();
             TriangleNormals.Dispose();
@@ -1220,6 +1320,8 @@ namespace Touma.MeshSimplification
                 UvErrorWeight = Options.UvErrorWeight,
                 VertexSeamPartners = VertexSeamPartners,
                 Triangles = Triangles.AsDeferredJobArray(),
+                VertexMaxDeviation = VertexMaxDeviation.AsArray(),
+                VertexPlaneCounts = VertexPlaneCounts.AsArray(),
                 VertexBlendIndicesBuffer = VertexBlendIndicesBuffer.AsDeferredJobArray(),
                 VertexContainingSubMeshIndices = VertexContainingSubMeshIndices.AsDeferredJobArray(),
                 PreserveBorderEdgesBoneIndices = preserveBorderEdgesBoneIndices,
