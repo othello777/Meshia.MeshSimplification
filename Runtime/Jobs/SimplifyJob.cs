@@ -70,6 +70,11 @@ namespace Touma.MeshSimplification
         public NativeArray<int> VertexPlaneCounts;
         public NativeArray<float3> VertexPosePositions;
         public NativeArray<ErrorQuadric> VertexPoseQuadrics;
+        /// <summary>Per vertex small part id, or -1; empty when small parts are not preserved.</summary>
+        public NativeArray<int> VertexPartIds;
+        /// <summary>Per part id: remaining triangles (maintained here).</summary>
+        public NativeArray<int> PartTriangleCounts;
+        public float SmallPartFloorExponent;
         [ReadOnly]
 
         public Mesh.MeshData Mesh;
@@ -208,30 +213,101 @@ namespace Touma.MeshSimplification
                     break;
 
                 case MeshSimplificationTargetKind.RelativeTriangleCount:
-                    {
-                        var targetTriangleCount = (int)(Triangles.Length * SimplificationTarget.Value);
-                        while (targetTriangleCount < TriangleCount && VertexMerges.TryDequeue(out var merge))
-                        {
-                            if (IsValidMerge(merge))
-                            {
-                                ApplyMerge(merge);
-                            }
-                        }
-                    }
+                    SimplifyToTriangleCount((int)(Triangles.Length * SimplificationTarget.Value));
                     break;
                 case MeshSimplificationTargetKind.AbsoluteTriangleCount:
-                    {
-                        var targetTriangleCount = (int)SimplificationTarget.Value;
-                        while (targetTriangleCount < TriangleCount && VertexMerges.TryDequeue(out var merge))
-                        {
-                            if (IsValidMerge(merge))
-                            {
-                                ApplyMerge(merge);
-                            }
-                        }
-                    }
+                    SimplifyToTriangleCount((int)SimplificationTarget.Value);
                     break;
             }
+        }
+
+        /// <summary>
+        /// Collapses the cheapest merges until <paramref name="targetTriangleCount"/> is reached. With small parts preserved,
+        /// a small part is not reduced below its floor (its share of the whole reduction) while other parts can still be
+        /// reduced; its merges are set aside and only used, cheapest first, when the target cannot be reached otherwise.
+        /// </summary>
+        void SimplifyToTriangleCount(int targetTriangleCount)
+        {
+            // Per part id: the triangle count a small part is not reduced below while the floors are active.
+            var floors = CreatePartFloors(targetTriangleCount);
+            var partFloorsActive = floors.IsCreated;
+            var deferred = new NativeList<VertexMerge>(partFloorsActive ? 1024 : 0, Allocator.Temp);
+            while (targetTriangleCount < TriangleCount && VertexMerges.TryDequeue(out var merge))
+            {
+                if (!IsValidMerge(merge))
+                {
+                    continue;
+                }
+                if (partFloorsActive && IsPartAtFloor(merge.VertexAIndex, floors))
+                {
+                    deferred.Add(merge);
+                    continue;
+                }
+                ApplyMerge(merge);
+            }
+            if (targetTriangleCount < TriangleCount && deferred.Length != 0)
+            {
+                partFloorsActive = false;
+                foreach (var merge in deferred)
+                {
+                    VertexMerges.Enqueue(merge);
+                }
+                while (targetTriangleCount < TriangleCount && VertexMerges.TryDequeue(out var merge))
+                {
+                    if (IsValidMerge(merge))
+                    {
+                        ApplyMerge(merge);
+                    }
+                }
+            }
+            deferred.Dispose();
+            if (floors.IsCreated)
+            {
+                floors.Dispose();
+            }
+        }
+
+        NativeArray<int> CreatePartFloors(int targetTriangleCount)
+        {
+            if (VertexPartIds.Length == 0 || PartTriangleCounts.Length != VertexPartIds.Length || TriangleCount <= 0)
+            {
+                return default;
+            }
+            for (int i = 0; i < PartTriangleCounts.Length; i++)
+            {
+                PartTriangleCounts[i] = 0;
+            }
+            var any = false;
+            for (int triangleIndex = 0; triangleIndex < Triangles.Length; triangleIndex++)
+            {
+                if (IsDiscardedTriangle(triangleIndex))
+                {
+                    continue;
+                }
+                var part = VertexPartIds[Triangles[triangleIndex].x];
+                if (part >= 0)
+                {
+                    PartTriangleCounts[part]++;
+                    any = true;
+                }
+            }
+            if (!any)
+            {
+                return default;
+            }
+            var keep = math.pow(math.saturate(targetTriangleCount / (double)TriangleCount), SmallPartFloorExponent);
+            var floors = new NativeArray<int>(PartTriangleCounts.Length, Allocator.Temp, NativeArrayOptions.UninitializedMemory);
+            for (int i = 0; i < PartTriangleCounts.Length; i++)
+            {
+                floors[i] = (int)math.ceil(PartTriangleCounts[i] * keep);
+            }
+            return floors;
+        }
+
+        readonly bool IsPartAtFloor(int vertex, NativeArray<int> floors)
+        {
+            var part = VertexPartIds[vertex];
+            return part >= 0 && PartTriangleCounts[part] <= floors[part];
         }
 
         readonly bool IsValidMerge(VertexMerge merge)
@@ -359,6 +435,14 @@ namespace Touma.MeshSimplification
             {
                 DiscardedTriangle.Set(triangleIndex, true);
                 TriangleCount--;
+                if (VertexPartIds.Length != 0)
+                {
+                    var part = VertexPartIds[Triangles[triangleIndex].x];
+                    if (part >= 0)
+                    {
+                        PartTriangleCounts[part]--;
+                    }
+                }
             }
 
         }

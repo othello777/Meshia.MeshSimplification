@@ -116,7 +116,7 @@ msgid "Touma.MeshSimplification.MeshSimplifierOptions.PreserveSmallParts.label"
 msgstr "小さなパーツを保持"
 
 msgid "Touma.MeshSimplification.MeshSimplifierOptions.PreserveSmallParts.tooltip"
-msgstr "金属のハトメ・リング・ボタン・リベットなど、小さな独立パーツの丸みを保ちます。\n小さな金具のある衣装で有効にしてください。小さなパーツが重要でないメッシュ(顔の中の歯など)では三角形を無駄にします。"
+msgstr "金属のハトメ・リング・ボタン・リベットなど、小さな独立パーツの丸みを保ちます(メッシュ全体より大きな割合では削減しません)。\n小さな金具のある衣装で有効にしてください。小さなパーツが重要でないメッシュ(顔の中の歯など)では三角形をそちらに使ってしまいます。"
 
 msgid "Touma.MeshSimplification.MeshSimplifierOptions.Advanced"
 msgstr "詳細設定"

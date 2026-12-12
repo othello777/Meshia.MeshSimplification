@@ -121,7 +121,7 @@ msgid "Touma.MeshSimplification.MeshSimplifierOptions.PreserveSmallParts.label"
 msgstr "Preserve Small Parts"
 
 msgid "Touma.MeshSimplification.MeshSimplifierOptions.PreserveSmallParts.tooltip"
-msgstr "Keeps small separate parts such as metal eyelets, rings, buttons and rivets round.\nTurn it on for garments with small hardware. On meshes whose small parts do not matter (teeth inside a face) it wastes triangles."
+msgstr "Keeps small separate parts such as metal eyelets, rings, buttons and rivets round: they are never reduced more than the mesh as a whole.\nTurn it on for garments with small hardware. On meshes whose small parts do not matter (teeth inside a face) it spends triangles there."
 
 msgid "Touma.MeshSimplification.MeshSimplifierOptions.Advanced"
 msgstr "Advanced"

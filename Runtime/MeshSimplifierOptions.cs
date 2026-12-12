@@ -123,14 +123,25 @@ namespace Touma.MeshSimplification
 
         /// <summary>
         /// Keeps small separate parts (metal eyelets, rings, buttons, rivets) round. <br/>
-        /// The error of each separate part is scaled by <c>(largest part size / part size)^2</c>, making it relative to the part's own size.
-        /// Use it for garments with small hardware; on meshes whose small parts do not matter (teeth inside a face) it wastes triangles.
+        /// A separate part whose size is at most a quarter of the largest part is never reduced by a larger share than
+        /// the whole mesh (a 6500 / 8788 target keeps at least 74% of every eyelet); the rest of the reduction is chosen
+        /// freely by the error metric. When the target cannot be reached otherwise (for example most of the mesh is locked),
+        /// small parts are reduced further rather than missing the target.
+        /// Use it for garments with small hardware; on meshes whose small parts do not matter (teeth inside a face) it spends triangles there.
         /// </summary>
-        [Tooltip("Keeps small separate parts such as metal eyelets, rings, buttons and rivets round.\n" +
-            "Use it for garments with small hardware; it wastes triangles on meshes whose small parts do not matter.")]
+        [Tooltip("Keeps small separate parts such as metal eyelets, rings, buttons and rivets round:\n" +
+            "they are never reduced more than the mesh as a whole. Use it for garments with small hardware.")]
         public bool PreserveSmallParts;
 
-        internal const float SmallPartExponent = 2f;
+        /// <summary>Extra error scaling of small parts, <c>(largest / part)^exponent</c>; 0 = none (the triangle floor alone).</summary>
+        internal static float SmallPartExponent = 0f;
+        /// <summary>A part is small when its bounds diagonal is at most this fraction of the largest part's.</summary>
+        internal static float SmallPartSizeRatio = 0.25f;
+        /// <summary>
+        /// A small part keeps at least <c>(target / source triangles)^exponent</c> of its triangles: 1 = the same share as the
+        /// whole mesh, smaller values protect small parts more.
+        /// </summary>
+        internal static float SmallPartFloorExponent = 1f;
 
 
         public readonly override bool Equals(object obj)

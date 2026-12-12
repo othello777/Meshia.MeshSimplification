@@ -58,6 +58,10 @@ namespace Touma.MeshSimplification
         internal NativeArray<float3> ExternalPosePositions;
         NativeList<float3> VertexPosePositions;
         NativeList<ErrorQuadric> VertexPoseQuadrics;
+        /// <summary>Per vertex small part id (-1 = large part); empty unless <see cref="MeshSimplifierOptions.PreserveSmallParts"/>.</summary>
+        NativeList<int> VertexPartIds;
+        /// <summary>Scratch per part id triangle counts for the small part floor (same length as <see cref="VertexPartIds"/>).</summary>
+        NativeList<int> PartTriangleCounts;
 
         NativeList<int> VertexVersions;
 
@@ -483,6 +487,8 @@ namespace Touma.MeshSimplification
             ExternalPosePositions = default;
             VertexPosePositions = new(allocator);
             VertexPoseQuadrics = new(allocator);
+            VertexPartIds = new(allocator);
+            PartTriangleCounts = new(allocator);
 
 
             VertexVersions = new(allocator);
@@ -627,6 +633,8 @@ namespace Touma.MeshSimplification
                 : new JobHandle();
 
             var hasExternalWeights = ExternalVertexWeights.IsCreated && ExternalVertexWeights.Length == meshData.vertexCount;
+            VertexPartIds.Clear();
+            PartTriangleCounts.Clear();
             if (options.PreserveSmallParts || hasExternalWeights)
             {
                 var vertexWeights = CollectionHelper.CreateNativeArray<double>(meshData.vertexCount, Allocator, NativeArrayOptions.UninitializedMemory);
@@ -642,13 +650,17 @@ namespace Touma.MeshSimplification
                 }
                 if (options.PreserveSmallParts)
                 {
+                    VertexPartIds.ResizeUninitialized(meshData.vertexCount);
+                    PartTriangleCounts.ResizeUninitialized(meshData.vertexCount);
                     computeWeights = new ComputePartSizeWeightsJob
                     {
                         VertexPositionBuffer = VertexPositionBuffer.AsDeferredJobArray(),
                         Triangles = Triangles.AsDeferredJobArray(),
                         VertexSeamPartners = VertexSeamPartners,
                         Exponent = MeshSimplifierOptions.SmallPartExponent,
+                        SmallPartSizeRatio = MeshSimplifierOptions.SmallPartSizeRatio,
                         VertexWeights = vertexWeights,
+                        VertexPartIds = VertexPartIds.AsArray(),
                     }.Schedule(stackalloc[] { constructVertexPositionBuffer, constructTriangles, collectSeamPartners, computeWeights }.CombineDependencies());
                 }
                 var scaleQuadrics = new ScaleVertexQuadricsJob
@@ -834,6 +846,9 @@ namespace Touma.MeshSimplification
                 VertexPlaneCounts = VertexPlaneCounts.AsArray(),
                 VertexPosePositions = VertexPosePositions.AsArray(),
                 VertexPoseQuadrics = VertexPoseQuadrics.AsArray(),
+                VertexPartIds = VertexPartIds.AsArray(),
+                PartTriangleCounts = PartTriangleCounts.AsArray(),
+                SmallPartFloorExponent = MeshSimplifierOptions.SmallPartFloorExponent,
             }.Schedule(dependency);
         }
 
@@ -914,6 +929,8 @@ namespace Touma.MeshSimplification
                 VertexPlaneCounts.Dispose(inputDeps),
                 VertexPosePositions.Dispose(inputDeps),
                 VertexPoseQuadrics.Dispose(inputDeps),
+                VertexPartIds.Dispose(inputDeps),
+                PartTriangleCounts.Dispose(inputDeps),
                 VertexVersions.Dispose(inputDeps),
                 Triangles.Dispose(inputDeps),
                 TriangleNormals.Dispose(inputDeps),
@@ -959,6 +976,8 @@ namespace Touma.MeshSimplification
             VertexPlaneCounts.Dispose();
             VertexPosePositions.Dispose();
             VertexPoseQuadrics.Dispose();
+            VertexPartIds.Dispose();
+            PartTriangleCounts.Dispose();
             VertexVersions.Dispose();
             Triangles.Dispose();
             TriangleNormals.Dispose();

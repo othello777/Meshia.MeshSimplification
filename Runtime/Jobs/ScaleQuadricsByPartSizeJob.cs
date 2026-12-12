@@ -6,8 +6,10 @@ using Unity.Mathematics;
 namespace Touma.MeshSimplification
 {
     /// <summary>
-    /// Finds the connected parts of the mesh (seam groups count as connected) and computes, per vertex,
-    /// how much smaller its part is than the largest part: <c>(largest diagonal / part diagonal) ^ exponent</c>.
+    /// Finds the connected parts of the mesh (seam groups count as connected), marks the small ones (bounds diagonal
+    /// at most <see cref="SmallPartSizeRatio"/> of the largest part), so the simplifier can
+    /// keep each small part from being reduced more than the mesh as a whole (see <c>SimplifyJob</c>).
+    /// Optionally also scales each vertex's error by <c>(largest diagonal / part diagonal) ^ exponent</c>.
     /// </summary>
     /// <remarks>
     /// The quadric error is an absolute distance, so cutting a 5 mm eyelet into an octagon costs about as much as
@@ -24,7 +26,10 @@ namespace Touma.MeshSimplification
         [ReadOnly]
         public NativeParallelMultiHashMap<int, int> VertexSeamPartners;
         public float Exponent;
+        public float SmallPartSizeRatio;
         public NativeArray<double> VertexWeights;
+        /// <summary>Per vertex: the id of its small part, or -1 when it belongs to a large part.</summary>
+        public NativeArray<int> VertexPartIds;
 
         public void Execute()
         {
@@ -84,11 +89,19 @@ namespace Touma.MeshSimplification
             for (int vertex = 0; vertex < vertexCount; vertex++)
             {
                 var weight = 1.0;
+                VertexPartIds[vertex] = -1;
                 if (used.IsSet(vertex) && largest > 0f)
                 {
                     var root = Find(parents, vertex);
                     var size = math.max(math.distance(minimums[root], maximums[root]), largest * 1e-3f);
-                    weight = math.min(math.pow((double)largest / size, Exponent), 1e6);
+                    if (Exponent > 0f)
+                    {
+                        weight = math.min(math.pow((double)largest / size, Exponent), 1e6);
+                    }
+                    if (size <= largest * SmallPartSizeRatio)
+                    {
+                        VertexPartIds[vertex] = root;
+                    }
                 }
                 VertexWeights[vertex] *= weight;
             }
