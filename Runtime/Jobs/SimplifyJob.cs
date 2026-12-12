@@ -68,6 +68,8 @@ namespace Touma.MeshSimplification
         public NativeParallelMultiHashMap<int, int> VertexSeamPartners;
         public NativeArray<float> VertexMaxDeviation;
         public NativeArray<int> VertexPlaneCounts;
+        public NativeArray<float3> VertexPosePositions;
+        public NativeArray<ErrorQuadric> VertexPoseQuadrics;
         [ReadOnly]
 
         public Mesh.MeshData Mesh;
@@ -101,6 +103,8 @@ namespace Touma.MeshSimplification
             Triangles = Triangles,
             VertexMaxDeviation = VertexMaxDeviation,
             VertexPlaneCounts = VertexPlaneCounts,
+            VertexPosePositions = VertexPosePositions,
+            VertexPoseQuadrics = VertexPoseQuadrics,
         };
 
         PreservedVertexPredicator PreservedVertexPredicator => new()
@@ -437,6 +441,9 @@ namespace Touma.MeshSimplification
                     (vertexA, vertexB) = (vertexB, vertexA);
                 }
 
+                // Where the merged vertex sits between A and B (0 = at A), before A's position is overwritten.
+                var poseLerpFactor = (shouldPreserveVertexA | shouldPreserveVertexB) ? 0f : ComputeLerpFactor(vertexA, vertexB, merge.Position);
+
                 if (!(shouldPreserveVertexA | shouldPreserveVertexB))
                 {
                     MergeVertexAttributeData(vertexA, vertexB, merge.Position);
@@ -461,6 +468,15 @@ namespace Touma.MeshSimplification
                 {
                     VertexMaxDeviation[vertexA] = math.min(VertexMaxDeviation[vertexA], VertexMaxDeviation[vertexB]);
                     VertexPlaneCounts[vertexA] += VertexPlaneCounts[vertexB];
+                }
+                if (VertexPoseQuadrics.Length != 0)
+                {
+                    var vertexCount = VertexPositionBuffer.Length;
+                    for (int offset = 0; offset < VertexPoseQuadrics.Length; offset += vertexCount)
+                    {
+                        VertexPoseQuadrics.ElementAt(offset + vertexA) += VertexPoseQuadrics[offset + vertexB];
+                        VertexPosePositions[offset + vertexA] = math.lerp(VertexPosePositions[offset + vertexA], VertexPosePositions[offset + vertexB], poseLerpFactor);
+                    }
                 }
                 if (Options.UseAttributeAwareError && VertexAttributeErrorQuadrics.Length != 0)
                 {
@@ -910,8 +926,18 @@ namespace Touma.MeshSimplification
             {
                 return true;
             }
-            // Per bone preservation (fingers and hands by default) also covers seam vertices, as it did when seams
-            // were counted as borders: finger seams are what keeps fingers round at low triangle counts.
+            if (VertexBlendIndicesBuffer.Length > 0 && PreserveBorderEdgesBoneIndices.Length > 0 && VertexBoneCount > 0)
+            {
+                // Per bone preservation (hands and fingers by default) keeps every vertex mainly driven by a listed bone:
+                // fingers look round in the rest pose even when simplified, but turn into polygons once they curl.
+                // Blend indices are sorted by weight, so the first one is the dominant bone.
+                var dominantBone = (int)VertexBlendIndicesBuffer[vertexIndex * VertexBoneCount];
+                if (dominantBone < PreserveBorderEdgesBoneIndices.Length && PreserveBorderEdgesBoneIndices.IsSet(dominantBone))
+                {
+                    return true;
+                }
+            }
+            // It also covers border and seam vertices touched by a listed bone, as it did when seams counted as borders.
             if (isBorder || (VertexSeamPartners.IsCreated && VertexSeamPartners.ContainsKey(vertexIndex)))
             {
                 if (VertexBlendIndicesBuffer.Length > 0 && PreserveBorderEdgesBoneIndices.Length > 0)
@@ -919,7 +945,7 @@ namespace Touma.MeshSimplification
                     var vertexBlendIndices = VertexBlendIndicesBuffer.GetSubArray(vertexIndex * VertexBoneCount, VertexBoneCount);
                     for (int i = 0; i < vertexBlendIndices.Length; i++)
                     {
-                        if (PreserveBorderEdgesBoneIndices.IsSet((int)vertexBlendIndices[i]))
+                        if (vertexBlendIndices[i] < PreserveBorderEdgesBoneIndices.Length && PreserveBorderEdgesBoneIndices.IsSet((int)vertexBlendIndices[i]))
                         {
                             return true;
                         }

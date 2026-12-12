@@ -50,6 +50,10 @@ namespace Touma.MeshSimplification
         public NativeArray<float> VertexMaxDeviation;
         [ReadOnly]
         public NativeArray<int> VertexPlaneCounts;
+        [ReadOnly]
+        public NativeArray<float3> VertexPosePositions;
+        [ReadOnly]
+        public NativeArray<ErrorQuadric> VertexPoseQuadrics;
         public void Execute(int index)
         {
             var mergeFactory = new MergeFactory
@@ -77,6 +81,8 @@ namespace Touma.MeshSimplification
                 Triangles = Triangles,
                 VertexMaxDeviation = VertexMaxDeviation,
                 VertexPlaneCounts = VertexPlaneCounts,
+                VertexPosePositions = VertexPosePositions,
+                VertexPoseQuadrics = VertexPoseQuadrics,
             };
             var edge = Edges[index];
             if (!mergeFactory.TryCreateMerge(edge, 0, 0, out var merge))

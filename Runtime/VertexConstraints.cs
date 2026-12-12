@@ -18,5 +18,11 @@ namespace Touma.MeshSimplification
         /// is never applied, so the mesh may keep more triangles than requested. May be null.
         /// </summary>
         public float[]? MaxDeviation;
+
+        /// <summary>
+        /// Vertex positions of the mesh in a few deformed poses (bent elbows, knees...), in mesh units, one array per pose.
+        /// The error of a merge is also measured in each pose, so joints keep the rings they need to bend. May be null.
+        /// </summary>
+        public UnityEngine.Vector3[][]? PosePositions;
     }
 }

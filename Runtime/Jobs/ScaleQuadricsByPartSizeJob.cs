@@ -181,4 +181,46 @@ namespace Touma.MeshSimplification
             VertexPlaneCounts[vertex] = VertexContainingTriangles.CountValuesForKey(vertex);
         }
     }
+
+    /// <summary>
+    /// Builds, for each sample pose, every vertex's quadric from its incident triangles at their posed positions.
+    /// Layout: pose-major, <c>pose * vertexCount + vertex</c>.
+    /// </summary>
+    [BurstCompile]
+    struct ComputePoseQuadricsJob : IJobParallelFor
+    {
+        [ReadOnly]
+        public NativeArray<float3> PosePositions;
+        [ReadOnly]
+        public NativeArray<int3> Triangles;
+        [ReadOnly]
+        public NativeParallelMultiHashMap<int, int> VertexContainingTriangles;
+        public int VertexCount;
+        public int PoseCount;
+        [NativeDisableParallelForRestriction]
+        public NativeArray<ErrorQuadric> PoseQuadrics;
+
+        public void Execute(int vertex)
+        {
+            for (int pose = 0; pose < PoseCount; pose++)
+            {
+                var offset = pose * VertexCount;
+                var quadric = new ErrorQuadric();
+                foreach (var triangleIndex in VertexContainingTriangles.GetValuesForKey(vertex))
+                {
+                    var triangle = Triangles[triangleIndex];
+                    var p0 = PosePositions[offset + triangle.x];
+                    var p1 = PosePositions[offset + triangle.y];
+                    var p2 = PosePositions[offset + triangle.z];
+                    var normal = math.normalizesafe(math.cross(p1 - p0, p2 - p0));
+                    if (math.all(normal == float3.zero))
+                    {
+                        continue;
+                    }
+                    quadric += new ErrorQuadric(new Unity.Mathematics.Geometry.Plane(normal, p0));
+                }
+                PoseQuadrics[offset + vertex] = quadric;
+            }
+        }
+    }
 }

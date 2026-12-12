@@ -40,6 +40,11 @@ namespace Touma.MeshSimplification
         /// </summary>
         public NativeArray<float> VertexMaxDeviation;
         public NativeArray<int> VertexPlaneCounts;
+        /// <summary>
+        /// Posed positions and quadrics, pose-major. Empty when no poses were supplied.
+        /// </summary>
+        public NativeArray<float3> VertexPosePositions;
+        public NativeArray<ErrorQuadric> VertexPoseQuadrics;
 
         PreservedVertexPredicator PreservedVertexPredicator => new()
         {
@@ -84,6 +89,7 @@ namespace Touma.MeshSimplification
                 {
                     return false;
                 }
+                cost += PoseError(x, y, LerpFactor(x, y, position));
                 merge = new VertexMerge
                 {
                     VertexAIndex = x,
@@ -170,6 +176,37 @@ namespace Touma.MeshSimplification
             return error / planes > limit * limit;
         }
 
+        static float LerpFactorOf(float3 a, float3 b, float3 position)
+        {
+            var ab = b - a;
+            var lengthSq = math.lengthsq(ab);
+            return lengthSq > 0f ? math.saturate(math.dot(position - a, ab) / lengthSq) : 0f;
+        }
+
+        readonly float LerpFactor(int a, int b, float3 position) => LerpFactorOf(VertexPositionBuffer[a], VertexPositionBuffer[b], position);
+
+        /// <summary>
+        /// Error of the merge in the sample poses: the merged vertex sits between the posed positions of the endpoints
+        /// (at <paramref name="t"/> from <paramref name="a"/> to <paramref name="b"/>) and is measured against both endpoints' posed quadrics.
+        /// </summary>
+        readonly float PoseError(int a, int b, float t)
+        {
+            var vertexCount = VertexPositionBuffer.Length;
+            if (VertexPoseQuadrics.Length == 0 || vertexCount == 0)
+            {
+                return 0f;
+            }
+            var poseCount = VertexPoseQuadrics.Length / vertexCount;
+            var error = 0f;
+            for (int pose = 0; pose < poseCount; pose++)
+            {
+                var offset = pose * vertexCount;
+                var position = math.lerp(VertexPosePositions[offset + a], VertexPosePositions[offset + b], t);
+                error += math.max((VertexPoseQuadrics[offset + a] + VertexPoseQuadrics[offset + b]).ComputeError(position), 0f);
+            }
+            return error;
+        }
+
         public readonly bool IsSeamVertex(int vertex) => VertexSeamPartners.IsCreated && VertexSeamPartners.ContainsKey(vertex);
 
         /// <summary>
@@ -235,7 +272,9 @@ namespace Touma.MeshSimplification
         /// <summary>
         /// Error of collapsing <paramref name="move"/> onto <paramref name="stay"/> at <paramref name="stay"/>'s position and UV.
         /// </summary>
-        readonly float PairCost(int move, int stay)
+        readonly float PairCost(int move, int stay) => PairRestCost(move, stay) + PoseError(move, stay, 1f);
+
+        readonly float PairRestCost(int move, int stay)
         {
             var position = VertexPositionBuffer[stay];
             if (UseAttributeAwareError && UvErrorWeight > 0f && VertexAttributeErrorQuadrics.Length != 0)
