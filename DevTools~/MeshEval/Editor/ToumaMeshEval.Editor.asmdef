@@ -1,0 +1,25 @@
+{
+    "name": "ToumaMeshEval.Editor",
+    "rootNamespace": "ToumaMeshEval",
+    "references": [
+        "Touma.MeshSimplification.Runtime",
+        "Touma.MeshSimplification.Editor",
+        "Touma.MeshSimplification.Ndmf.Runtime",
+        "nadena.dev.modular-avatar.core",
+        "nadena.dev.ndmf.runtime",
+        "VRC.SDKBase",
+        "Unity.Mathematics",
+        "Unity.Collections"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
