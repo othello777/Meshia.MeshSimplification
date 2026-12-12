@@ -6,6 +6,7 @@ using nadena.dev.ndmf.preview;
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Pool;
@@ -52,6 +53,7 @@ namespace Touma.MeshSimplification.Ndmf.Editor
                     using (ListPool<VertexConstraints?>.Get(out var vertexConstraints))
                     {
                         List<Renderer>? layers = null;
+                        Dictionary<Renderer, Vector3[][]>? poseSamples = null;
                         foreach (var meshiaMeshSimplifier in meshiaMeshSimplifiers)
                         {
                             if(meshiaMeshSimplifier.enabled && meshiaMeshSimplifier.TryGetComponent<Renderer>(out var renderer))
@@ -82,6 +84,10 @@ namespace Touma.MeshSimplification.Ndmf.Editor
                                     layers ??= LayerProximityWeights.CollectLayers(context.AvatarRootObject);
                                     constraints = LayerProximityWeights.ComputeConstraints(entry.GetTargetRenderer(meshiaCascadingMeshSimplifier)!, layers);
                                 }
+                                poseSamples ??= PoseSampler.Sample(context.AvatarRootObject, meshiaCascadingMeshSimplifiers
+                                    .SelectMany(c => c.Entries.Where(e => e.IsValid(c) && e.Enabled).Select(e => e.GetTargetRenderer(c)!)));
+                                poseSamples.TryGetValue(entry.GetTargetRenderer(meshiaCascadingMeshSimplifier)!, out var poses);
+                                constraints = PoseSampler.WithPoses(constraints, poses);
                                 vertexConstraints.Add(constraints);
                             }
                         }

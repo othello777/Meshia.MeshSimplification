@@ -54,6 +54,11 @@ namespace Touma.MeshSimplification.Ndmf.Editor.Preview
             var constraints = avoidLayerClipping && avatarRoot != null
                 ? LayerProximityWeights.ComputeConstraints(original, LayerProximityWeights.CollectLayers(avatarRoot))
                 : null;
+            if (avatarRoot != null)
+            {
+                PoseSampler.Sample(avatarRoot, new[] { original }).TryGetValue(original, out var poses);
+                constraints = PoseSampler.WithPoses(constraints, poses);
+            }
             return (target, cascadingTarget.Options, preserveBorderEdgeBoneIndices, constraints);
         }
 
